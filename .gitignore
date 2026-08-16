@@ -1,9 +1,9 @@
 node_modules/
 dist/
 dist-build/
-build/
 config/
 *.log
+# 注意：build/icon.ico 是应用图标（源码资源），需入库，故不忽略 build/
 .DS_Store
 Thumbs.db
 

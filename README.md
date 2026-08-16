@@ -2,6 +2,27 @@
 
 一个跨平台（Windows + macOS）的媒体处理桌面应用。内置视频合并、批量建目录、迅雷下载移动等多种工具，打包后无需安装任何依赖。
 
+## 🚦 克隆后必做（首次拉取后，打包 / 运行前必须完成）
+
+> 仓库**不包含**任何二进制：`node_modules/`、`dist/`、`dist-build/`、`.exe`、`resources/` 均已忽略（保持仓库轻量）。克隆下来后需先补齐以下两项，否则无法运行或打包：
+
+1. **安装依赖**
+   ```bash
+   npm install
+   ```
+   （Electron 二进制下载慢见下方「环境要求」的镜像设置）
+
+2. **下载 FFmpeg**（打包必需）
+   ```bash
+   powershell -ExecutionPolicy Bypass -File scripts/download-ffmpeg.ps1
+   ```
+   脚本自动从 [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) 下载 essentials 构建，并把 `ffmpeg.exe` / `ffprobe.exe` 放入 `resources/ffmpeg-win/`。
+   > **不下载会怎样**：开发模式 `npm start` 会退化为使用系统 PATH 里的 ffmpeg（没有就合并失败）；打包（`build-installer.bat` / `build-portable.bat`）会因 `extraResources` 复制 ffmpeg 失败而直接报错。
+
+3. **应用图标**：`build/icon.ico` 已随仓库提供，无需额外操作。
+
+完成以上三步后即可 `npm start` 开发，或运行打包脚本。
+
 ## ✨ 功能特性
 
 - **拖拽导入** — 将视频文件直接拖到界面上，支持多文件同时拖入
@@ -286,7 +307,7 @@ mac:
 
 ### 打包后 FFmpeg 路径
 
-打包后 FFmpeg 位于 `resources/ffmpeg/` 目录，`ffmpeg.js` 中的 `getFFmpegPath()` 会自动解析：
+打包后 FFmpeg 位于 `process.resourcesPath/ffmpeg/` 目录（由 `extraResources` 从 `resources/ffmpeg-win/` 复制而来），`ffmpeg.js` 中的 `getFFmpegPath()` 会自动解析：
 
 ```
 打包后路径: process.resourcesPath/ffmpeg/ffmpeg.exe

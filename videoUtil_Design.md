@@ -156,8 +156,8 @@ Step 3: 边界情况处理
 │  ┌─────────────────────────────────────────────────┐ │
 │  │          Bundled FFmpeg (extraResources)         │ │
 │  │                                                   │ │
-│  │   Windows:  resources/ffmpeg/ffmpeg.exe          │ │
-│  │   macOS:    Resources/ffmpeg/ffmpeg              │ │
+│  │   Windows:  resources/ffmpeg-win/ffmpeg.exe      │ │
+│  │   macOS:    resources/ffmpeg-mac/ffmpeg          │ │
 │  └─────────────────────────────────────────────────┘ │
 └─────────────────────────────────────────────────────┘
 ```
@@ -407,13 +407,17 @@ file '/path/to/video3.mp4'
 
 ### 7.5 现有 ffmpeg 位置（开发参考）
 
+Windows 版 FFmpeg 由仓库脚本下载并放入 `resources/ffmpeg-win/`（见 `scripts/download-ffmpeg.ps1` 与 README「克隆后必做」）：
+
 ```
-d:/python-workspace/FileUtil/ffmpeg/ffmpeg-8.1-essentials_build/bin/ffmpeg.exe
+# 下载后位置
+resources/ffmpeg-win/ffmpeg.exe
+resources/ffmpeg-win/ffprobe.exe
 ```
 
-开发时可直接复制到新项目的 `resources/ffmpeg-win/` 目录。
+> 注意：仓库原有的 `ffmpeg/ffmpeg-8.1-essentials_build/`（仅含文档 / 预设 / LICENSE）未被任何代码引用，已从仓库移除；运行时依赖的是 `resources/ffmpeg-win/` 下的可执行文件。
 
-macOS 版 ffmpeg 需另外下载（静态编译版本）。
+macOS 版 ffmpeg 需另外下载（静态编译版本）并放入 `resources/ffmpeg-mac/`。
 
 ---
 
