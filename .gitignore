@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-build/
+build/
+config/
+*.log
+.DS_Store
+Thumbs.db
+
+# ===== 二进制/可执行文件（不入库，单独下载，见 README「准备 FFmpeg」） =====
+*.exe
+resources/

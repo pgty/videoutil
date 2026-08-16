@@ -1,0 +1,33 @@
+appId: com.videoutil.app
+productName: VideoUtil
+icon: build/icon.ico
+directories:
+  output: dist
+files:
+  - src/**
+  - package.json
+  - version.json
+extraResources:
+  - from: resources/ffmpeg-win/
+    to: ffmpeg/
+    filter: ["**/*"]
+mac:
+  category: public.app-category.video
+  target:
+    - dmg
+win:
+  target:
+    - portable
+    - nsis
+portable:
+  artifactName: VideoUtil-Portable-${version}.exe
+nsis:
+  artifactName: VideoUtil-Setup-${version}.exe
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  allowElevation: true
+  shortcutName: VideoUtil
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  deleteAppDataOnUninstall: false

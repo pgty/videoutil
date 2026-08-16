@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>媒体工具箱</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- ════════ 侧边栏 ════════ -->
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <span class="sidebar-logo">🧰</span>
+      <span class="sidebar-title">媒体工具箱</span>
+    </div>
+    <nav class="sidebar-nav">
+      <button class="nav-item active" data-feature="merge">
+        <span class="nav-icon">🎬</span>
+        <span class="nav-label">视频合并</span>
+      </button>
+      <button class="nav-item" data-feature="folderCreator">
+        <span class="nav-icon">📁</span>
+        <span class="nav-label">批量建目录</span>
+      </button>
+      <button class="nav-item" data-feature="thunderMover">
+        <span class="nav-icon">⚡</span>
+        <span class="nav-label">迅雷移动</span>
+      </button>
+      <button class="nav-item" data-feature="fileCleaner">
+        <span class="nav-icon">📝</span>
+        <span class="nav-label">文件提取/名字清洗</span>
+      </button>
+      <button class="nav-item" data-feature="duplicateFinder">
+        <span class="nav-icon">🔁</span>
+        <span class="nav-label">重复文件删除</span>
+      </button>
+      <div class="nav-divider"></div>
+      <button class="nav-item" data-feature="settings">
+        <span class="nav-icon">⚙️</span>
+        <span class="nav-label">设置</span>
+      </button>
+      <button class="nav-item" data-feature="about">
+        <span class="nav-icon">ℹ️</span>
+        <span class="nav-label">关于</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ════════ 主内容区 ════════ -->
+  <div class="main-content">
+
+    <!-- ════════ 功能页: 视频合并 ════════ -->
+    <div id="feature-merge" class="feature-page active">
+      <div class="page-header">
+        <h1 class="page-title">🎬 视频合并</h1>
+        <p class="page-desc">拖拽视频文件，自动命名，无损合并</p>
+      </div>
+
+      <!-- 拖拽区域 -->
+      <div id="drop-zone" class="drop-zone">
+        <div class="drop-zone-content">
+          <div class="drop-zone-icon">📁</div>
+          <p class="drop-zone-text">拖拽视频文件到此处</p>
+          <p class="drop-zone-subtext">或</p>
+          <button id="btn-select-files" class="btn btn-secondary">点击选择文件</button>
+          <p class="drop-zone-formats">支持: .mp4 .avi .mov .mkv</p>
+        </div>
+      </div>
+
+      <!-- 文件列表 -->
+      <div id="file-list-section" class="file-list-section" style="display:none;">
+        <div class="section-header">
+          <span class="section-title">待合并文件 (<span id="file-count">0</span>)</span>
+          <button id="btn-clear-all" class="btn btn-text">全部清空</button>
+        </div>
+        <div class="file-list-container">
+          <div class="file-list-header">
+            <span class="col-drag"></span>
+            <span class="col-num">#</span>
+            <span class="col-name">文件名</span>
+            <span class="col-size">大小</span>
+            <span class="col-duration">时长</span>
+            <span class="col-action"></span>
+          </div>
+          <ul id="file-list" class="file-list-body"></ul>
+        </div>
+        <p class="drag-hint">☰ 拖动调整顺序 (上→下 = 合并前→后)</p>
+      </div>
+
+      <!-- 输出设置 -->
+      <div class="output-settings">
+        <div class="settings-group-title">输出设置</div>
+        <div class="settings-row">
+          <label class="settings-label" for="output-name">文件名:</label>
+          <input type="text" id="output-name" class="text-input" placeholder="合并后文件名" />
+          <span class="format-suffix">.mp4</span>
+        </div>
+        <div class="settings-row">
+          <label class="settings-label" for="output-dir">保存到:</label>
+          <input type="text" id="output-dir" class="text-input" placeholder="输出目录" readonly />
+          <button id="btn-browse-output" class="btn btn-secondary">浏览...</button>
+        </div>
+      </div>
+
+      <!-- 记住设置 -->
+      <div class="persist-bar">
+        <label class="persist-checkbox">
+          <input type="checkbox" id="merge-persist" checked />
+          <span>记住设置</span>
+        </label>
+      </div>
+
+      <!-- 操作按钮 -->
+      <div class="action-bar">
+        <button id="btn-clear-list" class="btn btn-text">清空列表</button>
+        <button id="btn-merge" class="btn btn-primary" disabled>🔗 开始合并</button>
+      </div>
+
+      <!-- 进度区域 -->
+      <div id="progress-section" class="progress-section" style="display:none;">
+        <div class="settings-group-title">进度</div>
+        <div class="progress-bar-container">
+          <div class="progress-bar" id="progress-bar"><span id="progress-percent">0%</span></div>
+        </div>
+        <p id="progress-status" class="progress-status">正在合并...</p>
+      </div>
+    </div>
+
+    <!-- ════════ 功能页: 批量建目录 ════════ -->
+    <div id="feature-folderCreator" class="feature-page">
+      <div class="page-header">
+        <h1 class="page-title">📁 批量建目录</h1>
+        <p class="page-desc">按序号批量创建文件夹，可自动复制 bat 脚本到每个目录</p>
+      </div>
+
+      <!-- 参数设置 -->
+      <div class="output-settings">
+        <div class="settings-group-title">创建参数</div>
+        <div class="settings-row">
+          <label class="settings-label" for="fc-base-dir">基础目录:</label>
+          <input type="text" id="fc-base-dir" class="text-input" placeholder="选择基础目录" readonly />
+          <button id="fc-browse-base" class="btn btn-secondary">浏览...</button>
+        </div>
+        <div class="settings-row">
+          <label class="settings-label" for="fc-start">起始序号:</label>
+          <input type="text" id="fc-start" class="text-input fc-input-narrow" placeholder="20260301" />
+          <label class="settings-label fc-label-gap" for="fc-end">结束序号:</label>
+          <input type="text" id="fc-end" class="text-input fc-input-narrow" placeholder="20260315" />
+        </div>
+        <div class="settings-row">
+          <label class="settings-label" for="fc-step">步进值:</label>
+          <input type="text" id="fc-step" class="text-input fc-input-narrow" placeholder="1" value="1" />
+        </div>
+      </div>
+
+      <!-- bat 脚本复制选项 -->
+      <div class="output-settings">
+        <div class="settings-group-title">脚本复制</div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="fc-copy-bat" checked />
+          <span>复制 bat 脚本到每个文件夹</span>
+        </label>
+        <p class="fc-bat-hint">从基础目录复制 <code>run_dir.bat</code> 和 <code>run_rename_dir.bat</code> 到每个新创建的文件夹（如果存在）</p>
+      </div>
+
+      <!-- 预览 -->
+      <div id="fc-preview" class="fc-preview" style="display:none;">
+        <div class="settings-group-title">预览</div>
+        <div class="fc-preview-info">
+          <span id="fc-preview-count" class="fc-preview-count">将创建 0 个文件夹</span>
+          <span id="fc-preview-range" class="fc-preview-range"></span>
+        </div>
+      </div>
+
+      <!-- 记住设置 -->
+      <div class="persist-bar">
+        <label class="persist-checkbox">
+          <input type="checkbox" id="fc-persist" checked />
+          <span>记住设置</span>
+        </label>
+      </div>
+
+      <!-- 操作按钮 -->
+      <div class="action-bar">
+        <button id="fc-open-dir" class="btn btn-text">打开目录</button>
+        <button id="fc-create" class="btn btn-primary" disabled>📁 开始创建</button>
+      </div>
+
+      <!-- 进度区域 -->
+      <div id="fc-progress-section" class="progress-section" style="display:none;">
+        <div class="settings-group-title">进度</div>
+        <div class="progress-bar-container">
+          <div class="progress-bar" id="fc-progress-bar"><span id="fc-progress-percent">0%</span></div>
+        </div>
+        <p id="fc-progress-status" class="progress-status">正在创建...</p>
+      </div>
+    </div>
+
+    <!-- ════════ 功能页: 迅雷移动 ════════ -->
+    <div id="feature-thunderMover" class="feature-page">
+      <div class="page-header">
+        <h1 class="page-title">⚡ 迅雷下载移动</h1>
+        <p class="page-desc">将迅雷下载目录中已完成的文件/文件夹移动到指定目录，自动跳过未完成（.bt.xltd）的任务</p>
+      </div>
+
+      <!-- 路径设置 -->
+      <div class="output-settings">
+        <div class="settings-group-title">路径设置</div>
+        <div class="settings-row">
+          <label class="settings-label" for="tm-source-dir">迅雷目录:</label>
+          <input type="text" id="tm-source-dir" class="text-input" placeholder="选择迅雷下载目录" readonly />
+          <button id="tm-browse-source" class="btn btn-secondary">浏览...</button>
+        </div>
+        <div class="settings-row">
+          <label class="settings-label" for="tm-target-dir">目标目录:</label>
+          <input type="text" id="tm-target-dir" class="text-input" placeholder="选择移动目标目录" readonly />
+          <button id="tm-browse-target" class="btn btn-secondary">浏览...</button>
+        </div>
+      </div>
+
+      <!-- 规则说明 -->
+      <div class="output-settings">
+        <div class="settings-group-title">处理规则</div>
+        <div class="tm-rules">
+          <div class="tm-rule-item">
+            <span class="tm-rule-icon">✅</span>
+            <span><strong>已完成文件</strong>（无 .bt.xltd 后缀）→ 移动到目标目录</span>
+          </div>
+          <div class="tm-rule-item">
+            <span class="tm-rule-icon">⏳</span>
+            <span><strong>未完成文件</strong>（.bt.xltd 后缀）→ 保留在源目录</span>
+          </div>
+          <div class="tm-rule-item">
+            <span class="tm-rule-icon">✅</span>
+            <span><strong>全部完成的文件夹</strong>（内部无 .bt.xltd 文件）→ 整个移动到目标目录</span>
+          </div>
+          <div class="tm-rule-item">
+            <span class="tm-rule-icon">⏳</span>
+            <span><strong>含未完成的文件夹</strong>（内部有 .bt.xltd 文件）→ 保留在源目录</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 扫描预览结果 -->
+      <div id="tm-preview" class="tm-preview" style="display:none;">
+        <div class="settings-group-title">扫描结果</div>
+        <div class="tm-preview-summary">
+          <span class="tm-summary-badge tm-summary-movable">待移动: <strong id="tm-movable-count">0</strong></span>
+          <span class="tm-summary-badge tm-summary-skipped">将跳过: <strong id="tm-skipped-count">0</strong></span>
+        </div>
+        <div class="tm-preview-lists">
+          <div class="tm-preview-col">
+            <div class="tm-preview-col-title">✅ 将移动</div>
+            <ul id="tm-movable-list" class="tm-item-list"></ul>
+          </div>
+          <div class="tm-preview-col">
+            <div class="tm-preview-col-title tm-preview-col-title-skip">⏳ 将跳过</div>
+            <ul id="tm-skipped-list" class="tm-item-list"></ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- 记住设置 -->
+      <div class="persist-bar">
+        <label class="persist-checkbox">
+          <input type="checkbox" id="tm-persist" checked />
+          <span>记住设置</span>
+        </label>
+      </div>
+
+      <!-- 操作按钮 -->
+      <div class="action-bar">
+        <div class="tm-action-left">
+          <button id="tm-scan" class="btn btn-secondary" disabled>🔍 扫描预览</button>
+          <button id="tm-open-source" class="btn btn-text">打开源目录</button>
+          <button id="tm-open-target" class="btn btn-text">打开目标目录</button>
+        </div>
+        <button id="tm-move" class="btn btn-primary" disabled>📦 执行移动</button>
+      </div>
+
+      <!-- 进度区域 -->
+      <div id="tm-progress-section" class="progress-section" style="display:none;">
+        <div class="settings-group-title">进度</div>
+        <div class="progress-bar-container">
+          <div class="progress-bar" id="tm-progress-bar"><span id="tm-progress-percent">0%</span></div>
+        </div>
+        <div id="tm-progress-log" class="tm-progress-log"></div>
+      </div>
+
+      <!-- 结果汇总 -->
+      <div id="tm-result-section" class="tm-result-section" style="display:none;">
+        <div class="settings-group-title">移动结果</div>
+        <div id="tm-result-content" class="tm-result-content"></div>
+      </div>
+    </div>
+
+    <!-- ════════ 功能页: 文件提取/名字清洗 ════════ -->
+    <div id="feature-fileCleaner" class="feature-page">
+      <div class="page-header">
+        <h1 class="page-title">📝 文件提取/名字清洗</h1>
+        <p class="page-desc">清洗文件名广告前缀/后缀，从子文件夹提取主要文件</p>
+      </div>
+
+      <!-- 子标签页 -->
+      <div class="sub-tabs">
+        <button class="sub-tab active" data-subtab="clean">文件名清洗</button>
+        <button class="sub-tab" data-subtab="extract">文件提取</button>
+      </div>
+
+      <!-- ════ 子页: 文件名清洗 ════ -->
+      <div id="subtab-clean" class="subtab-page active">
+        <!-- 目录选择 -->
+        <div class="output-settings">
+          <div class="settings-group-title">目录选择</div>
+          <div class="settings-row">
+            <label class="settings-label" for="nc-dir">目标目录:</label>
+            <input type="text" id="nc-dir" class="text-input" placeholder="选择要清洗文件名的目录" readonly />
+            <button id="nc-browse" class="btn btn-secondary">浏览...</button>
+          </div>
+        </div>
+
+        <!-- 内置规则 -->
+        <div class="output-settings">
+          <div class="settings-group-title">
+            内置规则
+            <button id="nc-toggle-builtin" class="btn btn-text fc-toggle-btn">展开 (<span id="nc-builtin-count">0</span>条)</button>
+          </div>
+          <div id="nc-builtin-list" class="fc-builtin-list" style="display:none;"></div>
+        </div>
+
+        <!-- 清晰文件规则（自定义） -->
+        <div class="output-settings">
+          <div class="settings-group-title">清晰文件规则（自定义）</div>
+          <p class="fc-hint">输入要移除的文件名前缀或后缀文本，如 <code>【66X.LA】嫩模網黃線上播放--</code></p>
+          <div id="nc-custom-list" class="fc-custom-list"></div>
+          <div class="settings-row" style="margin-top:10px;">
+            <input type="text" id="nc-new-rule" class="text-input" placeholder="输入要移除的前缀/后缀文本" />
+            <button id="nc-add-rule" class="btn btn-primary">添加</button>
+          </div>
+        </div>
+
+        <!-- 记住设置 -->
+        <div class="persist-bar">
+          <label class="persist-checkbox">
+            <input type="checkbox" id="nc-persist" checked />
+            <span>记住设置</span>
+          </label>
+        </div>
+
+        <!-- 操作按钮 -->
+        <div class="action-bar">
+          <div class="tm-action-left">
+            <button id="nc-preview" class="btn btn-secondary" disabled>🔍 预览</button>
+            <button id="nc-open-dir" class="btn btn-text">打开目录</button>
+          </div>
+          <button id="nc-execute" class="btn btn-primary" disabled>📝 执行清洗</button>
+        </div>
+
+        <!-- 预览结果 -->
+        <div id="nc-preview-section" class="fc-preview-section" style="display:none;">
+          <div class="settings-group-title">预览结果 (<span id="nc-changed-count">0</span> 个文件将修改)</div>
+          <div id="nc-preview-list" class="fc-preview-list"></div>
+        </div>
+
+        <!-- 进度日志 -->
+        <div id="nc-progress-section" class="progress-section" style="display:none;">
+          <div class="settings-group-title">进度</div>
+          <div class="progress-bar-container">
+            <div class="progress-bar" id="nc-progress-bar"><span id="nc-progress-percent">0%</span></div>
+          </div>
+          <div id="nc-progress-log" class="tm-progress-log"></div>
+        </div>
+      </div>
+
+      <!-- ════ 子页: 文件提取 ════ -->
+      <div id="subtab-extract" class="subtab-page">
+        <!-- 目录选择 -->
+        <div class="output-settings">
+          <div class="settings-group-title">目录选择</div>
+          <div class="settings-row">
+            <label class="settings-label" for="fe-dir">目标目录:</label>
+            <input type="text" id="fe-dir" class="text-input" placeholder="选择要提取文件的目录" readonly />
+            <button id="fe-browse" class="btn btn-secondary">浏览...</button>
+          </div>
+        </div>
+
+        <!-- 提取策略 -->
+        <div class="output-settings">
+          <div class="settings-group-title">提取策略</div>
+          <div class="radio-group" style="margin-bottom:12px;">
+            <label><input type="radio" name="fe-strategy" value="topN" checked /> 提取最大的N个文件</label>
+            <label><input type="radio" name="fe-strategy" value="sizeThreshold" /> 提取大于指定大小的文件</label>
+          </div>
+          <div class="settings-row" id="fe-topn-row">
+            <label class="settings-label" for="fe-topn">N =</label>
+            <input type="number" id="fe-topn" class="text-input fc-input-narrow2" value="1" min="1" max="100" />
+            <span class="fc-hint-inline">每个子文件夹提取最大的N个文件</span>
+          </div>
+          <div class="settings-row" id="fe-threshold-row" style="display:none;">
+            <label class="settings-label" for="fe-threshold">阈值 =</label>
+            <input type="number" id="fe-threshold" class="text-input fc-input-narrow2" value="100" min="1" />
+            <span class="fc-hint-inline">MB，提取大于此大小的文件</span>
+          </div>
+        </div>
+
+        <!-- 选项 -->
+        <div class="output-settings">
+          <div class="settings-group-title">选项</div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="fe-delete-empty" checked />
+            <span>提取后删除空文件夹</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="fe-delete-remaining" />
+            <span>删除非提取文件（子文件夹中未满足条件的文件）</span>
+          </label>
+          <div style="margin-top:12px;">
+            <div class="settings-group-title" style="margin-bottom:8px;">重名冲突策略</div>
+            <div class="radio-group">
+              <label><input type="radio" name="fe-rename" value="parenthesis" checked /> 括号序号：name (1).ext</label>
+              <label><input type="radio" name="fe-rename" value="suffix" /> 后缀序号：name_1.ext</label>
+            </div>
+          </div>
+        </div>
+
+        <!-- 记住设置 -->
+        <div class="persist-bar">
+          <label class="persist-checkbox">
+            <input type="checkbox" id="fe-persist" checked />
+            <span>记住设置</span>
+          </label>
+        </div>
+
+        <!-- 操作按钮 -->
+        <div class="action-bar">
+          <div class="tm-action-left">
+            <button id="fe-preview" class="btn btn-secondary" disabled>🔍 预览</button>
+            <button id="fe-open-dir" class="btn btn-text">打开目录</button>
+          </div>
+          <button id="fe-execute" class="btn btn-primary" disabled>📦 执行提取</button>
+        </div>
+
+        <!-- 预览结果 -->
+        <div id="fe-preview-section" class="fc-preview-section" style="display:none;">
+          <div class="settings-group-title">预览结果 (<span id="fe-extract-count">0</span> 个文件将提取)</div>
+          <div id="fe-preview-list" class="fc-preview-list"></div>
+        </div>
+
+        <!-- 进度日志 -->
+        <div id="fe-progress-section" class="progress-section" style="display:none;">
+          <div class="settings-group-title">进度</div>
+          <div class="progress-bar-container">
+            <div class="progress-bar" id="fe-progress-bar"><span id="fe-progress-percent">0%</span></div>
+          </div>
+          <div id="fe-progress-log" class="tm-progress-log"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ════════ 功能页: 重复文件删除 ════════ -->
+    <div id="feature-duplicateFinder" class="feature-page">
+      <div class="page-header">
+        <h1 class="page-title">🔁 重复文件删除</h1>
+        <p class="page-desc">扫描多个目录，按文件名分组查找重复文件，支持自动/手动删除</p>
+      </div>
+
+      <!-- 扫描目录列表 -->
+      <div class="output-settings">
+        <div class="settings-group-title">扫描目录（可添加多个）</div>
+        <div id="df-scan-dirs" class="df-dir-list"></div>
+        <div class="settings-row" style="margin-top:10px;">
+          <button id="df-add-scan-dir" class="btn btn-secondary">+ 添加目录</button>
+        </div>
+      </div>
+
+      <!-- 忽略目录列表 -->
+      <div class="output-settings">
+        <div class="settings-group-title">忽略目录名（匹配任意层级的目录名）</div>
+        <div id="df-ignore-dirs" class="df-ignore-list"></div>
+        <div class="settings-row" style="margin-top:10px;">
+          <input type="text" id="df-new-ignore" class="text-input df-input-narrow" placeholder="目录名" />
+          <button id="df-add-ignore" class="btn btn-secondary">+ 添加</button>
+        </div>
+      </div>
+
+      <!-- 保留策略 -->
+      <div class="output-settings">
+        <div class="settings-group-title">保留策略</div>
+        <div class="settings-row" style="align-items:center;">
+          <label class="settings-label" for="df-keep-strategy">默认保留:</label>
+          <select id="df-keep-strategy" class="text-input" style="width:auto;">
+            <option value="pathFirst">路径优先（按路径排序保留首个）</option>
+            <option value="largest">容量最大</option>
+            <option value="smallest">容量最小</option>
+            <option value="medium">容量适中（取中间大小）</option>
+          </select>
+          <span class="df-strategy-hint">扫描后可在结果中手动调整保留项</span>
+        </div>
+      </div>
+
+      <!-- 记住设置 -->
+      <div class="persist-bar">
+        <label class="persist-checkbox">
+          <input type="checkbox" id="df-persist" checked />
+          <span>记住设置</span>
+        </label>
+      </div>
+
+      <!-- 操作按钮 -->
+      <div class="action-bar">
+        <div class="tm-action-left">
+          <button id="df-scan" class="btn btn-primary" disabled>🔍 开始扫描</button>
+        </div>
+      </div>
+
+      <!-- 统计概览 -->
+      <div id="df-stats" class="df-stats-section" style="display:none;">
+        <div class="df-stat-card">
+          <span class="df-stat-num" id="df-stat-total">0</span>
+          <span class="df-stat-label">总文件数</span>
+        </div>
+        <div class="df-stat-card df-stat-dup">
+          <span class="df-stat-num" id="df-stat-dup-groups">0</span>
+          <span class="df-stat-label">重复组</span>
+        </div>
+        <div class="df-stat-card df-stat-dup">
+          <span class="df-stat-num" id="df-stat-dup-files">0</span>
+          <span class="df-stat-label">重复文件</span>
+        </div>
+        <div class="df-stat-card df-stat-diff">
+          <span class="df-stat-num" id="df-stat-diff-groups">0</span>
+          <span class="df-stat-label">同名异大小</span>
+        </div>
+      </div>
+
+      <!-- 自动处理操作栏 -->
+      <div id="df-auto-bar" class="action-bar" style="display:none;">
+        <div class="tm-action-left">
+          <span class="df-auto-hint" id="df-auto-hint">自动处理：按保留策略标记，删除其余文件</span>
+        </div>
+        <button id="df-auto-delete" class="btn btn-danger">🗑️ 全部删除（按保留策略）</button>
+      </div>
+
+      <!-- 结果表格 -->
+      <div id="df-results" class="df-results-section" style="display:none;">
+        <div class="settings-group-title">扫描结果</div>
+        <div id="df-groups-list" class="df-groups-list"></div>
+      </div>
+
+      <!-- 进度日志 -->
+      <div id="df-progress-section" class="progress-section" style="display:none;">
+        <div class="settings-group-title">删除进度</div>
+        <div class="progress-bar-container">
+          <div class="progress-bar" id="df-progress-bar"><span id="df-progress-percent">0%</span></div>
+        </div>
+        <div id="df-progress-log" class="tm-progress-log"></div>
+      </div>
+    </div>
+
+    <!-- ════════ 功能页: 设置 ════════ -->
+    <div id="feature-settings" class="feature-page">
+      <div class="page-header">
+        <h1 class="page-title">⚙️ 设置</h1>
+      </div>
+
+      <!-- 输出路径设置 -->
+      <div class="settings-card">
+        <div class="settings-group-title">输出路径</div>
+        <div class="settings-row">
+          <label class="settings-label" for="default-output-dir">默认输出目录:</label>
+          <input type="text" id="default-output-dir" class="text-input" placeholder="选择默认输出目录" readonly />
+          <button id="btn-browse-default" class="btn btn-secondary">浏览...</button>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="remember-last-path" />
+          <span>记住上次使用的输出路径</span>
+        </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="auto-open-output" />
+          <span>合并后自动打开输出目录</span>
+        </label>
+      </div>
+
+      <!-- 合并选项 -->
+      <div class="settings-card">
+        <div class="settings-group-title">合并选项</div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="auto-delete-original" />
+          <span>合并后自动删除原始文件 (删除前弹出确认对话框)</span>
+        </label>
+        <div class="settings-row">
+          <label class="settings-label">默认排序方式:</label>
+          <div class="radio-group">
+            <label><input type="radio" name="sort-by" value="name" /> 按文件名</label>
+            <label><input type="radio" name="sort-by" value="time" /> 按修改时间</label>
+            <label><input type="radio" name="sort-by" value="size" /> 按文件大小</label>
+          </div>
+        </div>
+        <div class="settings-row">
+          <label class="settings-label">输出格式:</label>
+          <div class="radio-group">
+            <label><input type="radio" name="output-format" value="mp4" /> MP4</label>
+            <label><input type="radio" name="output-format" value="mkv" /> MKV</label>
+            <label><input type="radio" name="output-format" value="original" /> 保持原格式</label>
+          </div>
+        </div>
+      </div>
+
+      <!-- 文件过滤 -->
+      <div class="settings-card">
+        <div class="settings-group-title">文件过滤</div>
+        <div class="settings-label">支持的格式:</div>
+        <div class="checkbox-grid" id="format-checkboxes">
+          <label class="checkbox-item"><input type="checkbox" class="format-cb" value=".mp4" /> .mp4</label>
+          <label class="checkbox-item"><input type="checkbox" class="format-cb" value=".avi" /> .avi</label>
+          <label class="checkbox-item"><input type="checkbox" class="format-cb" value=".mov" /> .mov</label>
+          <label class="checkbox-item"><input type="checkbox" class="format-cb" value=".mkv" /> .mkv</label>
+          <label class="checkbox-item"><input type="checkbox" class="format-cb" value=".flv" /> .flv</label>
+          <label class="checkbox-item"><input type="checkbox" class="format-cb" value=".wmv" /> .wmv</label>
+          <label class="checkbox-item"><input type="checkbox" class="format-cb" value=".ts" /> .ts</label>
+          <label class="checkbox-item"><input type="checkbox" class="format-cb" value=".webm" /> .webm</label>
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <button id="btn-reset-default" class="btn btn-text">恢复默认设置</button>
+      </div>
+    </div>
+
+    <!-- ════════ 功能页: 关于 ════════ -->
+    <div id="feature-about" class="feature-page">
+      <div class="about-content">
+        <div class="about-icon">🧰</div>
+        <h2>媒体工具箱</h2>
+        <div class="about-info">
+          <p>版本: <span id="about-version">—</span></p>
+          <p>发布时间: <span id="about-release-date">—</span></p>
+          <p>引擎: <span>Electron + FFmpeg</span></p>
+          <p>平台: <span>Windows / macOS</span></p>
+        </div>
+        <div class="about-shortcuts">
+          <h3>快捷键 (视频合并页)</h3>
+          <p><kbd>Ctrl/Cmd</kbd> + <kbd>O</kbd> — 选择文件</p>
+          <p><kbd>Ctrl/Cmd</kbd> + <kbd>Enter</kbd> — 开始合并</p>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /main-content -->
+
+  <!-- ════════ Toast 通知 ════════ -->
+  <div id="toast" class="toast" style="display:none;"></div>
+
+  <!-- ════════ 脚本加载 ════════ -->
+  <script src="naming.js"></script>
+  <script src="drag-drop.js"></script>
+  <script src="sortable-list.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>
