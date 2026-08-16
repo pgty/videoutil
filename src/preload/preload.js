@@ -95,6 +95,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('duplicate:progress', handler);
   },
 
+  // ── 文件索引 ──
+  getDiskId: (payload) => ipcRenderer.invoke('index:getDiskId', payload),
+  saveIndex: (payload) => ipcRenderer.invoke('index:save', payload),
+  updateIndex: (payload) => ipcRenderer.invoke('index:update', payload),
+  loadIndex: (payload) => ipcRenderer.invoke('index:load', payload),
+  updateIndexTag: (payload) => ipcRenderer.invoke('index:updateTag', payload),
+  listIndexFiles: (payload) => ipcRenderer.invoke('index:list', payload),
+  deleteIndexFile: (payload) => ipcRenderer.invoke('index:delete', payload),
+  selectIndexFiles: (options) => ipcRenderer.invoke('index:selectFiles', options),
+  selectIndexSavePath: (options) => ipcRenderer.invoke('index:selectSavePath', options),
+  compareWithIndex: (payload) => ipcRenderer.invoke('index:compare', payload),
+
   // ── 平台信息 ──
   platform: process.platform,
 

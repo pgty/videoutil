@@ -11,7 +11,6 @@ const { loadConfig, saveConfig } = require('./store');
 const { getActiveProcess } = require('./ffmpeg');
 
 let mainWindow = null;
-let isQuitting = false;
 
 /**
  * 创建主窗口
@@ -103,9 +102,9 @@ app.on('window-all-closed', () => {
   }
 });
 
-// 应用即将退出时：标记正在退出
+// 应用即将退出时
 app.on('before-quit', () => {
-  isQuitting = true;
+  // 预留：如果未来需要在退出前做清理，可在此处理
 });
 
 // 确保所有进程被终止（防止 Portable 版残留进程）
@@ -125,6 +124,5 @@ app.on('will-quit', (event) => {
     });
     return;
   }
-  // 无活跃子进程，立即强制退出
-  app.exit(0);
+  // 无活跃子进程，让 Electron 自然退出（不调用 app.exit 绕过清理流程）
 });

@@ -1579,3 +1579,160 @@ kbd {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* ═══════════════════════════════════════
+   文件索引区块样式
+   ═══════════════════════════════════════ */
+
+/* 索引提示文字 */
+.df-index-hint {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  margin-bottom: 12px;
+  line-height: 1.6;
+}
+
+/* 已加载索引列表 */
+.df-index-loaded {
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  min-height: 40px;
+  max-height: 200px;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+
+.df-index-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-border);
+  transition: background 0.15s;
+}
+
+.df-index-item:last-child {
+  border-bottom: none;
+}
+
+.df-index-item:hover {
+  background: rgba(64, 158, 255, 0.04);
+}
+
+.df-index-icon {
+  flex-shrink: 0;
+  font-size: 14px;
+}
+
+.df-index-name {
+  font-size: 13px;
+  color: var(--color-text);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 创建索引表单 */
+.df-index-form {
+  margin-top: 12px;
+  padding: 16px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+/* 索引标签徽章 */
+.df-index-tag-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+  background: rgba(59, 130, 246, 0.1);
+  color: var(--color-primary);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.df-index-tag-loading {
+  background: var(--color-bg);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+}
+
+.df-index-tag-empty {
+  background: rgba(156, 163, 175, 0.1);
+  color: var(--color-text-secondary);
+  border: 1px dashed var(--color-border);
+}
+
+.df-index-tag-error {
+  background: rgba(239, 68, 68, 0.08);
+  color: var(--color-danger);
+}
+
+/* 内联标签编辑输入框 */
+.df-index-tag-input {
+  flex-shrink: 0;
+  width: 140px;
+  padding: 3px 8px;
+  border: 1px solid var(--color-primary);
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+}
+
+/* 编辑标签按钮 */
+.df-edit-tag-btn {
+  flex-shrink: 0;
+  padding: 2px 6px !important;
+  font-size: 12px !important;
+  opacity: 0.6;
+  transition: opacity 0.15s;
+}
+
+.df-edit-tag-btn:hover {
+  opacity: 1;
+}
+
+/* 文件来源标识 */
+.df-file-source {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.df-source-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.df-source-drive {
+  background: rgba(16, 185, 129, 0.1);
+  color: var(--color-success);
+}
+
+.df-source-index {
+  background: rgba(59, 130, 246, 0.1);
+  color: var(--color-primary);
+}
+
+.df-index-only-hint {
+  font-size: 14px;
+  color: var(--color-text-secondary);
+  cursor: help;
+}
+
+/* 索引来源统计卡片 */
+.df-stat-idx .df-stat-num {
+  color: var(--color-primary);
+}

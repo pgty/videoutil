@@ -53,8 +53,9 @@ const path = require('path');
    v4 — 新增 persistSettings 字段 + folderCreator 序号记忆
    v5 — fileCleaner 新增命名策略 + deleteRemaining
    v6 — duplicateFinder 新增 keepStrategy 字段
+   v7 — duplicateFinder 新增文件索引功能 (lastIndexFiles, mergeWithIndex, lastTag)
    ═══════════════════════════════════════ */
-const CONFIG_VERSION = 6;
+const CONFIG_VERSION = 7;
 
 /**
  * 默认配置
@@ -107,6 +108,10 @@ const DEFAULT_CONFIG = {
     lastScanDirs: [],
     ignoreDirs: ['bin'],
     keepStrategy: 'pathFirst',
+    // ── 文件索引功能 ──
+    lastIndexFiles: [],      // 上次加载的索引文件路径列表（持久化）
+    mergeWithIndex: true,    // 扫描时是否合并已加载的索引文件进行跨盘去重
+    lastTag: '',             // 上次使用的索引标签
     persistSettings: true
   },
   ui: {
@@ -211,19 +216,25 @@ const MIGRATIONS = [
       }
       return config;
     }
+  },
+  {
+    version: 7,
+    description: 'duplicateFinder 新增文件索引功能 (lastIndexFiles, mergeWithIndex, lastTag)',
+    migrate(config) {
+      if (config.duplicateFinder) {
+        if (config.duplicateFinder.lastIndexFiles === undefined) {
+          config.duplicateFinder.lastIndexFiles = [];
+        }
+        if (config.duplicateFinder.mergeWithIndex === undefined) {
+          config.duplicateFinder.mergeWithIndex = true;
+        }
+        if (config.duplicateFinder.lastTag === undefined) {
+          config.duplicateFinder.lastTag = '';
+        }
+      }
+      return config;
+    }
   }
-  // 未来示例：
-  // {
-  //   version: 6,
-  //   description: '将 thunderMover.lastSourceDir 重命名为 thunderMover.sourceDir',
-  //   migrate(config) {
-  //     if (config.thunderMover && config.thunderMover.lastSourceDir !== undefined) {
-  //       config.thunderMover.sourceDir = config.thunderMover.lastSourceDir;
-  //       delete config.thunderMover.lastSourceDir;
-  //     }
-  //     return config;
-  //   }
-  // }
 ];
 
 /* ═══════════════════════════════════════

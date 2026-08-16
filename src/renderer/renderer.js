@@ -37,7 +37,11 @@
     dfKeepStrategy: 'pathFirst', // 保留策略
     dfScanResult: null,       // 扫描结果
     isDfDeleting: false,
-    removeDfProgressListener: null
+    removeDfProgressListener: null,
+    // 文件索引状态
+    dfLoadedIndices: [],      // 已加载的索引文件路径列表
+    dfMergeWithIndex: true,   // 扫描时是否合并索引
+    dfLastTag: '',            // 上次使用的索引标签
   };
 
   // ════════ DOM 元素引用 ════════
@@ -168,6 +172,7 @@
     dfStatDupGroups: document.getElementById('df-stat-dup-groups'),
     dfStatDupFiles: document.getElementById('df-stat-dup-files'),
     dfStatDiffGroups: document.getElementById('df-stat-diff-groups'),
+    dfStatIndex: document.getElementById('df-stat-index'),
     dfAutoBar: document.getElementById('df-auto-bar'),
     dfAutoHint: document.getElementById('df-auto-hint'),
     dfAutoDelete: document.getElementById('df-auto-delete'),
@@ -177,6 +182,17 @@
     dfProgressBar: document.getElementById('df-progress-bar'),
     dfProgressPercent: document.getElementById('df-progress-percent'),
     dfProgressLog: document.getElementById('df-progress-log'),
+    // 文件索引
+    dfIndexLoaded: document.getElementById('df-index-loaded'),
+    dfIndexAdd: document.getElementById('df-index-add'),
+    dfIndexListDefault: document.getElementById('df-index-list-default'),
+    dfIndexCreate: document.getElementById('df-index-create'),
+    dfIndexForm: document.getElementById('df-index-form'),
+    dfIndexTag: document.getElementById('df-index-tag'),
+    dfIndexPath: document.getElementById('df-index-path'),
+    dfIndexBrowse: document.getElementById('df-index-browse'),
+    dfIndexSave: document.getElementById('df-index-save'),
+    dfIndexCancel: document.getElementById('df-index-cancel'),
     // Persist checkboxes
     mergePersist: document.getElementById('merge-persist'),
     fcPersist: document.getElementById('fc-persist'),
@@ -184,6 +200,7 @@
     ncPersist: document.getElementById('nc-persist'),
     fePersist: document.getElementById('fe-persist'),
     dfPersist: document.getElementById('df-persist'),
+    dfMergeIndex: document.getElementById('df-merge-index'),
     // Toast
     toast: document.getElementById('toast')
   };
@@ -381,7 +398,10 @@
   function removeFile(index) {
     state.files.splice(index, 1);
     renderFileList();
-    updateMergedName();
+    // 用户未手动编辑名称时，列表变化后自动重新推导合并名
+    if (!state.userEditedName) {
+      updateMergedName();
+    }
     updateMergeButton();
   }
 
@@ -444,7 +464,10 @@
     const name = dom.outputName.value.trim();
     const ext = getOutputExtension();
     const baseName = name.replace(/\.[^.]+$/, '');
-    return `${dir}/${baseName}${ext}`.replace(/\\/g, '/');
+    // 规范化路径：确保目录和文件名之间只有一个分隔符
+    const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+    const cleanDir = dir.replace(/[\\/]+$/, '');
+    return cleanDir + sep + baseName + ext;
   }
 
   async function startMerge() {
@@ -1601,7 +1624,10 @@ function saveDfConfig() {
   window.electronAPI.setConfig('duplicateFinder', {
     lastScanDirs: state.dfScanDirs,
     ignoreDirs: state.dfIgnoreDirs,
-    keepStrategy: state.dfKeepStrategy
+    keepStrategy: state.dfKeepStrategy,
+    lastIndexFiles: state.dfLoadedIndices,
+    mergeWithIndex: state.dfMergeWithIndex,
+    lastTag: state.dfLastTag
   });
 }
 
@@ -1651,7 +1677,9 @@ function saveDfConfig() {
       const result = await window.electronAPI.duplicateScan({
         dirs: state.dfScanDirs,
         ignoreDirs: state.dfIgnoreDirs,
-        keepStrategy: state.dfKeepStrategy
+        keepStrategy: state.dfKeepStrategy,
+        indexFiles: state.dfLoadedIndices,
+        mergeWithIndex: state.dfMergeWithIndex
       });
 
       if (result.success) {
@@ -1669,6 +1697,9 @@ function saveDfConfig() {
         };
         const label = strategyLabels[result.keepStrategy || state.dfKeepStrategy] || '路径优先';
         if (dom.dfAutoHint) dom.dfAutoHint.textContent = `自动处理：按保留策略（${label}）标记，删除其余文件`;
+
+        // 检查当前盘与索引的一致性
+        await dfCheckConsistency();
 
         showToast(
           `扫描完成：${result.stats.duplicateGroups} 个重复组，${result.stats.diffSizeGroups} 个同名异大小组`,
@@ -1691,6 +1722,16 @@ function saveDfConfig() {
     dom.dfStatDupGroups.textContent = stats.duplicateGroups;
     dom.dfStatDupFiles.textContent = stats.duplicateFiles;
     dom.dfStatDiffGroups.textContent = stats.diffSizeGroups;
+    // 计算来自索引的文件数
+    let indexFileCount = 0;
+    if (state.dfScanResult && state.dfScanResult.groups) {
+      for (const group of state.dfScanResult.groups) {
+        for (const f of group.files) {
+          if (f.source === 'index') indexFileCount++;
+        }
+      }
+    }
+    if (dom.dfStatIndex) dom.dfStatIndex.textContent = indexFileCount;
     dom.dfStats.style.display = 'flex';
   }
 
@@ -1721,6 +1762,7 @@ function renderDfResults(groups, keepStrategy) {
                 <tr>
                   <th style="width:50px;">保留</th>
                   <th>文件位置</th>
+                  <th style="width:80px;">来源</th>
                   <th style="width:100px;">大小</th>
                   <th style="width:80px;">操作</th>
                 </tr>
@@ -1728,19 +1770,25 @@ function renderDfResults(groups, keepStrategy) {
               <tbody>
                 ${group.files
                   .map(
-                    (file, fi) => `
+                    (file, fi) => {
+                      const sourceBadge = file.source === 'index'
+                        ? `<span class="df-source-badge df-source-index" title="${escapeHtml(file.tag || file.diskId || '')}">📦 索引</span>`
+                        : `<span class="df-source-badge df-source-drive">💾 本盘</span>`;
+                      return `
                   <tr class="df-file-row${fi === keepIdx ? ' df-row-keep' : ''}" data-group="${gi}" data-file="${fi}" data-path="${escapeHtml(file.path)}">
                     <td class="df-file-keep">
                       <input type="radio" class="df-keep-radio" name="keep-${gi}" data-group="${gi}" data-file="${fi}" ${fi === keepIdx ? 'checked' : ''} title="标记此文件为保留" />
                       ${fi === keepIdx ? '<span class="df-keep-tag">保留</span>' : ''}
                     </td>
                     <td class="df-file-path" title="${escapeHtml(file.path)}">${escapeHtml(file.path)}</td>
+                    <td class="df-file-source">${sourceBadge}</td>
                     <td class="df-file-size">${escapeHtml(file.sizeFormatted)}</td>
                     <td class="df-file-action">
-                      ${fi === keepIdx ? '' : `<button class="btn btn-danger btn-sm df-del-btn" data-path="${escapeHtml(file.path)}">删除</button>`}
+                      ${fi === keepIdx ? '' : (file.source === 'index' ? '<span class="df-index-only-hint" title="索引来源文件无法直接删除">🔒</span>' : `<button class="btn btn-danger btn-sm df-del-btn" data-path="${escapeHtml(file.path)}">删除</button>`)}
                     </td>
                   </tr>
-                `
+                `;
+                    }
                   )
                   .join('')}
               </tbody>
@@ -1878,19 +1926,25 @@ function renderDfResults(groups, keepStrategy) {
     if (tbody) {
       tbody.innerHTML = group.files
         .map(
-          (file, fi) => `
+          (file, fi) => {
+            const sourceBadge = file.source === 'index'
+              ? `<span class="df-source-badge df-source-index" title="${escapeHtml(file.tag || file.diskId || '')}">📦 索引</span>`
+              : `<span class="df-source-badge df-source-drive">💾 本盘</span>`;
+            return `
         <tr class="df-file-row${fi === keepIdx ? ' df-row-keep' : ''}" data-group="${gi}" data-file="${fi}" data-path="${escapeHtml(file.path)}">
           <td class="df-file-keep">
             <input type="radio" class="df-keep-radio" name="keep-${gi}" data-group="${gi}" data-file="${fi}" ${fi === keepIdx ? 'checked' : ''} title="标记此文件为保留" />
             ${fi === keepIdx ? '<span class="df-keep-tag">保留</span>' : ''}
           </td>
           <td class="df-file-path" title="${escapeHtml(file.path)}">${escapeHtml(file.path)}</td>
+          <td class="df-file-source">${sourceBadge}</td>
           <td class="df-file-size">${escapeHtml(file.sizeFormatted)}</td>
           <td class="df-file-action">
-            ${fi === keepIdx ? '' : `<button class="btn btn-danger btn-sm df-del-btn" data-path="${escapeHtml(file.path)}">删除</button>`}
+            ${fi === keepIdx ? '' : (file.source === 'index' ? '<span class="df-index-only-hint" title="索引来源文件无法直接删除">🔒</span>' : `<button class="btn btn-danger btn-sm df-del-btn" data-path="${escapeHtml(file.path)}">删除</button>`)}
           </td>
         </tr>
       `
+          }
         )
         .join('');
     }
@@ -1994,11 +2048,13 @@ function renderDfResults(groups, keepStrategy) {
       return;
     }
 
-    // 收集所有可批量处理的组（files.length > 1），按保留策略排除保留项，其余删除
+    // 收集所有可批量处理的组（duplicate=true 且 files.length > 1），
+    // 按保留策略排除保留项，其余删除。
+    // 同名异大小（duplicate=false）不纳入自动删除，需手动确认。
     const groupsToDelete = [];
     let totalToDelete = 0;
     for (const group of state.dfScanResult.groups) {
-      if (group.files.length > 1) {
+      if (group.duplicate && group.files.length > 1) {
         const keepIdx = typeof group.keepIndex === 'number' ? group.keepIndex : 0;
         const toDelete = group.files
           .filter((_, fi) => fi !== keepIdx)
@@ -2016,7 +2072,7 @@ function renderDfResults(groups, keepStrategy) {
     const confirmed = await window.electronAPI.showMessageBox({
       title: '确认自动删除',
       message: `将自动删除 ${totalToDelete} 个文件`,
-      detail: '每组按保留策略标记的文件将被保留，删除其余文件。\n包括重复文件和同名异大小文件。'
+      detail: '每组按保留策略标记的文件将被保留，删除其余文件。\n仅处理完全重复的文件（同名同大小），同名异大小的文件需手动处理。'
     });
     if (!confirmed) return;
 
@@ -2076,6 +2132,401 @@ function renderDfResults(groups, keepStrategy) {
     } finally {
       state.isDfDeleting = false;
       updateDfButtons();
+    }
+  }
+
+  // ════════ 文件索引功能 ════════
+
+  /**
+   * 渲染已加载的索引文件列表
+   * 异步加载每个索引的 tag 信息并展示
+   */
+  async function renderLoadedIndices() {
+    if (state.dfLoadedIndices.length === 0) {
+      dom.dfIndexLoaded.innerHTML = '<div class="fc-empty-hint">未加载任何索引文件</div>';
+      return;
+    }
+
+    // 先渲染基本列表，再逐个加载 tag 信息
+    dom.dfIndexLoaded.innerHTML = state.dfLoadedIndices
+      .map(
+        (idxPath, i) => {
+          const fileName = idxPath.split(/[\\/]/).pop();
+          return `
+        <div class="df-index-item" data-index="${i}" data-path="${escapeHtml(idxPath)}">
+          <span class="df-index-icon">📦</span>
+          <span class="df-index-name" title="${escapeHtml(idxPath)}">${escapeHtml(fileName)}</span>
+          <span class="df-index-tag-badge df-index-tag-loading" id="df-index-tag-${i}">加载中...</span>
+          <button class="btn btn-text btn-sm df-edit-tag-btn" data-index="${i}" data-path="${escapeHtml(idxPath)}" title="编辑标签">✏️</button>
+          <button class="btn-remove df-remove-index" data-index="${i}" title="移除">✕</button>
+        </div>
+      `;
+        }
+      )
+      .join('');
+
+    // 逐个加载 tag
+    for (let i = 0; i < state.dfLoadedIndices.length; i++) {
+      const idxPath = state.dfLoadedIndices[i];
+      const tagEl = document.getElementById(`df-index-tag-${i}`);
+      if (!tagEl) continue;
+      try {
+        const result = await window.electronAPI.loadIndex({ filePath: idxPath });
+        if (result.success && result.data) {
+          const tag = result.data.tag || '';
+          if (tag) {
+            tagEl.textContent = tag;
+            tagEl.className = 'df-index-tag-badge';
+            tagEl.title = `标签: ${tag}`;
+          } else {
+            tagEl.textContent = '未命名';
+            tagEl.className = 'df-index-tag-badge df-index-tag-empty';
+            tagEl.title = '点击编辑设置标签';
+          }
+        } else {
+          tagEl.textContent = '加载失败';
+          tagEl.className = 'df-index-tag-badge df-index-tag-error';
+        }
+      } catch (e) {
+        tagEl.textContent = '加载失败';
+        tagEl.className = 'df-index-tag-badge df-index-tag-error';
+      }
+    }
+
+    // 绑定移除按钮
+    dom.dfIndexLoaded.querySelectorAll('.df-remove-index').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.index, 10);
+        state.dfLoadedIndices.splice(idx, 1);
+        renderLoadedIndices();
+        saveDfConfig();
+        showToast('已移除索引文件', 'info');
+      });
+    });
+
+    // 绑定编辑标签按钮
+    dom.dfIndexLoaded.querySelectorAll('.df-edit-tag-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.index, 10);
+        const idxPath = btn.dataset.path;
+        dfEditIndexTag(idx, idxPath);
+      });
+    });
+  }
+
+  /**
+   * 内联编辑索引标签
+   * 将指定索引项的 tag badge 替换为输入框，用户输入后回车/失焦保存，Esc 取消
+   * @param {number} index - 索引在 dfLoadedIndices 中的位置
+   * @param {string} idxPath - 索引文件路径
+   */
+  async function dfEditIndexTag(index, idxPath) {
+    const tagEl = document.getElementById(`df-index-tag-${index}`);
+    if (!tagEl) return;
+
+    // 获取当前 tag
+    let currentTag = '';
+    try {
+      const result = await window.electronAPI.loadIndex({ filePath: idxPath });
+      if (result.success && result.data) {
+        currentTag = result.data.tag || '';
+      }
+    } catch (e) {
+      // 忽略
+    }
+
+    // 替换为内联输入框
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'df-index-tag-input';
+    input.value = currentTag;
+    input.placeholder = '输入标签';
+    input.maxLength = 50;
+
+    const parent = tagEl.parentElement;
+    parent.replaceChild(input, tagEl);
+    input.focus();
+    input.select();
+
+    let saved = false;
+
+    async function saveTag() {
+      if (saved) return;
+      saved = true;
+      const newTag = input.value.trim();
+
+      // 如果值没变，直接恢复显示
+      if (newTag === currentTag) {
+        renderLoadedIndices();
+        return;
+      }
+
+      try {
+        const result = await window.electronAPI.updateIndexTag({ filePath: idxPath, newTag });
+        if (result.success) {
+          showToast('标签已更新', 'success');
+        } else {
+          showToast('更新标签失败: ' + result.error, 'error', 5000);
+        }
+      } catch (e) {
+        showToast('更新标签出错: ' + e.message, 'error', 5000);
+      }
+      renderLoadedIndices();
+    }
+
+    function cancelEdit() {
+      if (saved) return;
+      saved = true;
+      renderLoadedIndices();
+    }
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveTag();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelEdit();
+      }
+    });
+    input.addEventListener('blur', () => {
+      // 失焦时保存（延迟以避免与 keydown 冲突）
+      setTimeout(() => {
+        if (!saved) saveTag();
+      }, 100);
+    });
+  }
+
+  /**
+   * 加载索引文件（通过文件选择对话框）
+   */
+  async function dfIndexAdd() {
+    const filePaths = await window.electronAPI.selectIndexFiles();
+    if (!filePaths || filePaths.length === 0) return;
+
+    let added = 0;
+    for (const fp of filePaths) {
+      if (state.dfLoadedIndices.includes(fp)) continue;
+      // 验证文件可加载
+      const result = await window.electronAPI.loadIndex({ filePath: fp });
+      if (result.success) {
+        state.dfLoadedIndices.push(fp);
+        added++;
+      } else {
+        showToast(`加载失败: ${result.error}`, 'error', 5000);
+      }
+    }
+    if (added > 0) {
+      renderLoadedIndices();
+      saveDfConfig();
+      showToast(`已加载 ${added} 个索引文件`, 'success');
+    }
+  }
+
+  /**
+   * 列出 config 目录下的默认索引文件
+   */
+  async function dfIndexListDefault() {
+    const result = await window.electronAPI.listIndexFiles({});
+    if (!result.success) {
+      showToast('列出索引文件失败: ' + result.error, 'error', 5000);
+      return;
+    }
+    if (!result.files || result.files.length === 0) {
+      showToast(`config 目录下暂无 .fidx 索引文件\n路径: ${result.configDir}`, 'info', 4000);
+      return;
+    }
+
+    // 逐个加载未已加载的索引
+    let added = 0;
+    for (const f of result.files) {
+      if (state.dfLoadedIndices.includes(f.filePath)) continue;
+      const loadResult = await window.electronAPI.loadIndex({ filePath: f.filePath });
+      if (loadResult.success) {
+        state.dfLoadedIndices.push(f.filePath);
+        added++;
+      }
+    }
+    if (added > 0) {
+      renderLoadedIndices();
+      saveDfConfig();
+      showToast(`已加载 ${added} 个索引文件（共 ${result.files.length} 个）`, 'success');
+    } else {
+      showToast(`所有 ${result.files.length} 个索引文件已加载`, 'info');
+    }
+  }
+
+  /**
+   * 显示创建索引表单
+   */
+  function dfIndexShowForm() {
+    if (state.dfScanDirs.length === 0) {
+      showToast('请先添加扫描目录', 'error');
+      return;
+    }
+    // 恢复上次标签
+    if (dom.dfIndexTag) dom.dfIndexTag.value = state.dfLastTag || '';
+    if (dom.dfIndexPath) dom.dfIndexPath.value = '';
+    dom.dfIndexForm.style.display = 'block';
+  }
+
+  /**
+   * 隐藏创建索引表单
+   */
+  function dfIndexHideForm() {
+    dom.dfIndexForm.style.display = 'none';
+  }
+
+  /**
+   * 选择保存路径
+   */
+  async function dfIndexBrowsePath() {
+    const dir = await window.electronAPI.selectIndexSavePath();
+    if (dir) {
+      dom.dfIndexPath.value = dir;
+    }
+  }
+
+  /**
+   * 保存当前盘的索引
+   */
+  async function dfIndexSave() {
+    if (state.dfScanDirs.length === 0) {
+      showToast('请先添加扫描目录', 'error');
+      return;
+    }
+
+    const tag = dom.dfIndexTag.value.trim();
+    const customDir = dom.dfIndexPath.value.trim();
+
+    dom.dfIndexSave.disabled = true;
+    dom.dfIndexSave.textContent = '保存中...';
+
+    try {
+      // 1. 获取磁盘唯一标识
+      const diskResult = await window.electronAPI.getDiskId({
+        scanDir: state.dfScanDirs[0]
+      });
+
+      if (!diskResult.success) {
+        showToast('获取磁盘标识失败: ' + diskResult.error + '\n将使用 unknown 作为磁盘ID', 'error', 5000);
+      }
+
+      const diskId = diskResult.success ? diskResult.diskId : 'unknown';
+
+      // 2. 保存索引
+      const saveResult = await window.electronAPI.saveIndex({
+        scanDirs: state.dfScanDirs,
+        ignoreDirs: state.dfIgnoreDirs,
+        tag,
+        diskId,
+        filePath: customDir || undefined
+      });
+
+      if (saveResult.success) {
+        state.dfLastTag = tag;
+        saveDfConfig();
+        showToast(`索引已保存：${saveResult.fileCount} 个文件`, 'success', 4000);
+        dfIndexHideForm();
+
+        // 询问是否立即加载该索引
+        if (!state.dfLoadedIndices.includes(saveResult.filePath)) {
+          state.dfLoadedIndices.push(saveResult.filePath);
+          renderLoadedIndices();
+          saveDfConfig();
+        }
+      } else {
+        showToast('保存失败: ' + saveResult.error, 'error', 5000);
+      }
+    } catch (err) {
+      showToast('保存出错: ' + err.message, 'error', 5000);
+    } finally {
+      dom.dfIndexSave.disabled = false;
+      dom.dfIndexSave.textContent = '💾 保存索引';
+    }
+  }
+
+  /**
+   * 检查当前扫描结果与已加载索引的一致性
+   * 如果发现同一个 diskId 的索引文件且有差异，提示用户处理
+   */
+  async function dfCheckConsistency() {
+    if (state.dfLoadedIndices.length === 0) return;
+    if (!state.dfScanDirs || state.dfScanDirs.length === 0) return;
+
+    // 获取当前盘的 diskId
+    const diskResult = await window.electronAPI.getDiskId({
+      scanDir: state.dfScanDirs[0]
+    });
+    if (!diskResult.success) return;
+
+    const currentDiskId = diskResult.diskId;
+
+    // 在已加载的索引中查找 diskId 匹配的
+    for (const idxPath of state.dfLoadedIndices) {
+      const loadResult = await window.electronAPI.loadIndex({ filePath: idxPath });
+      if (!loadResult.success) continue;
+      const indexData = loadResult.data;
+
+      // diskId 匹配 → 进行比对
+      if (indexData.diskId === currentDiskId) {
+        const compareResult = await window.electronAPI.compareWithIndex({
+          scanDirs: state.dfScanDirs,
+          ignoreDirs: state.dfIgnoreDirs,
+          indexFilePath: idxPath
+        });
+
+        if (compareResult.success && !compareResult.diff.isConsistent) {
+          const diff = compareResult.diff;
+          const tagLabel = indexData.tag || '未命名';
+          const msg = `检测到索引「${tagLabel}」与当前盘存在差异：\n` +
+            `新增 ${diff.added.length} 个文件\n` +
+            `缺失 ${diff.removed.length} 个文件\n` +
+            `变化 ${diff.changed.length} 个文件\n\n` +
+            `是否更新该索引文件？`;
+
+          const confirmed = await window.electronAPI.showMessageBox({
+            title: '索引一致性检查',
+            message: msg,
+            detail: `索引文件: ${idxPath}`,
+            buttons: ['更新索引', '创建新索引', '忽略']
+          });
+
+          if (confirmed === 0) {
+            // 更新索引
+            const updateResult = await window.electronAPI.updateIndex({
+              filePath: idxPath,
+              scanDirs: state.dfScanDirs,
+              ignoreDirs: state.dfIgnoreDirs
+            });
+            if (updateResult.success) {
+              showToast(`索引「${tagLabel}」已更新`, 'success');
+            } else {
+              showToast('更新索引失败: ' + updateResult.error, 'error', 5000);
+            }
+          } else if (confirmed === 1) {
+            // 创建新索引
+            const newSaveResult = await window.electronAPI.saveIndex({
+              scanDirs: state.dfScanDirs,
+              ignoreDirs: state.dfIgnoreDirs,
+              tag: indexData.tag || '',
+              diskId: currentDiskId
+            });
+            if (newSaveResult.success) {
+              showToast('新索引已创建', 'success');
+              if (!state.dfLoadedIndices.includes(newSaveResult.filePath)) {
+                state.dfLoadedIndices.push(newSaveResult.filePath);
+                renderLoadedIndices();
+                saveDfConfig();
+              }
+            } else {
+              showToast('创建新索引失败: ' + newSaveResult.error, 'error', 5000);
+            }
+          }
+          // confirmed === 2 → 忽略，不处理
+          break; // 只处理第一个匹配的索引
+        }
+      }
     }
   }
 
@@ -2275,11 +2726,18 @@ dom.feRenameRadios.forEach((r) => {
       state.dfScanDirs = df.lastScanDirs || [];
       state.dfIgnoreDirs = df.ignoreDirs || ['bin'];
       state.dfKeepStrategy = df.keepStrategy || 'pathFirst';
+      state.dfLoadedIndices = df.lastIndexFiles || [];
+      state.dfMergeWithIndex = df.mergeWithIndex !== false;
+      state.dfLastTag = df.lastTag || '';
     }
     renderDfScanDirs();
     renderDfIgnoreDirs();
+    renderLoadedIndices();
     if (dom.dfKeepStrategy) {
       dom.dfKeepStrategy.value = state.dfKeepStrategy;
+    }
+    if (dom.dfMergeIndex) {
+      dom.dfMergeIndex.checked = state.dfMergeWithIndex;
     }
     updateDfButtons();
 
@@ -2309,6 +2767,20 @@ dom.feRenameRadios.forEach((r) => {
     }
     dom.dfScan.addEventListener('click', dfScan);
     dom.dfAutoDelete.addEventListener('click', dfAutoDelete);
+
+    // 文件索引事件
+    if (dom.dfIndexAdd) dom.dfIndexAdd.addEventListener('click', dfIndexAdd);
+    if (dom.dfIndexListDefault) dom.dfIndexListDefault.addEventListener('click', dfIndexListDefault);
+    if (dom.dfIndexCreate) dom.dfIndexCreate.addEventListener('click', dfIndexShowForm);
+    if (dom.dfIndexBrowse) dom.dfIndexBrowse.addEventListener('click', dfIndexBrowsePath);
+    if (dom.dfIndexSave) dom.dfIndexSave.addEventListener('click', dfIndexSave);
+    if (dom.dfIndexCancel) dom.dfIndexCancel.addEventListener('click', dfIndexHideForm);
+    if (dom.dfMergeIndex) {
+      dom.dfMergeIndex.addEventListener('change', () => {
+        state.dfMergeWithIndex = dom.dfMergeIndex.checked;
+        saveDfConfig();
+      });
+    }
 
     // 初始化快捷键
     initShortcuts();

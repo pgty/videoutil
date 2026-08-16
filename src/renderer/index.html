@@ -499,11 +499,48 @@
         </div>
       </div>
 
+      <!-- ════ 文件索引管理 ════ -->
+      <div class="output-settings">
+        <div class="settings-group-title">跨盘文件索引</div>
+        <p class="df-index-hint">将当前盘的文件列表保存为索引文件（.fidx），加载其他盘的索引后可实现跨盘去重</p>
+
+        <!-- 已加载的索引列表 -->
+        <div id="df-index-loaded" class="df-index-loaded"></div>
+
+        <!-- 索引操作按钮 -->
+        <div class="settings-row" style="flex-wrap:wrap; gap:8px;">
+          <button id="df-index-add" class="btn btn-secondary">📂 加载索引</button>
+          <button id="df-index-list-default" class="btn btn-secondary">📋 列出默认索引</button>
+          <button id="df-index-create" class="btn btn-primary">💾 创建当前盘索引</button>
+        </div>
+
+        <!-- 创建索引表单 -->
+        <div id="df-index-form" class="df-index-form" style="display:none;">
+          <div class="settings-row" style="margin-top:12px;">
+            <label class="settings-label" for="df-index-tag">标签:</label>
+            <input type="text" id="df-index-tag" class="text-input" placeholder="硬盘标签（可选，如：蓝色移动硬盘）" />
+          </div>
+          <div class="settings-row">
+            <label class="settings-label" for="df-index-path">保存到:</label>
+            <input type="text" id="df-index-path" class="text-input" placeholder="默认保存到 config 目录" readonly />
+            <button id="df-index-browse" class="btn btn-secondary">浏览...</button>
+          </div>
+          <div class="settings-row">
+            <button id="df-index-save" class="btn btn-primary">💾 保存索引</button>
+            <button id="df-index-cancel" class="btn btn-text">取消</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 记住设置 -->
       <div class="persist-bar">
         <label class="persist-checkbox">
           <input type="checkbox" id="df-persist" checked />
           <span>记住设置</span>
+        </label>
+        <label class="persist-checkbox" style="margin-left:16px;">
+          <input type="checkbox" id="df-merge-index" checked />
+          <span>扫描时合并索引去重</span>
         </label>
       </div>
 
@@ -531,6 +568,10 @@
         <div class="df-stat-card df-stat-diff">
           <span class="df-stat-num" id="df-stat-diff-groups">0</span>
           <span class="df-stat-label">同名异大小</span>
+        </div>
+        <div class="df-stat-card df-stat-idx">
+          <span class="df-stat-num" id="df-stat-index">0</span>
+          <span class="df-stat-label">索引来源</span>
         </div>
       </div>
 

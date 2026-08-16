@@ -3,12 +3,12 @@
  * 负责扫描迅雷下载目录，将已完成的文件/文件夹移动到目标目录
  *
  * 判断逻辑：
- *   - 未完成的文件带有 .bt.xltd 后缀
- *   - 完成的文件没有该后缀
+ *   - 未完成的文件带有不完整后缀（.bt.xltd / .xltd / .aria2 / .!ut）
+ *   - 完成的文件没有这些后缀
  *
  * 处理规则：
- *   1. 独立文件：无 .bt.xltd 后缀 → 移动；有 → 跳过
- *   2. 文件夹：递归检测是否存在 .bt.xltd 文件
+ *   1. 独立文件：无未完成后缀 → 移动；有 → 跳过
+ *   2. 文件夹：递归检测是否存在未完成后缀文件
  *      - 不存在 → 移动整个文件夹
  *      - 存在   → 跳过
  *   3. .bat 批处理文件 → 不移动（保留在源目录）
@@ -17,16 +17,25 @@
 const fs = require('fs');
 const path = require('path');
 
-const XLTD_SUFFIX = '.bt.xltd';
+/**
+ * 未完成下载文件的已知后缀集合（不区分大小写）
+ * - .bt.xltd: 迅雷 BT 下载未完成
+ * - .xltd:   迅雷普通下载未完成
+ * - .aria2:  aria2 下载未完成
+ * - .!ut:    uTorrent/BitComet 未完成
+ */
+const INCOMPLETE_SUFFIXES = ['.bt.xltd', '.xltd', '.aria2', '.!ut'];
 const EXCLUDED_EXTENSIONS = ['.bat'];
 
 /**
- * 判断文件名是否为未完成下载文件（.bt.xltd 后缀）
+ * 判断文件名是否为未完成下载文件
+ * 匹配已知的不完成后缀（.bt.xltd / .xltd / .aria2 / .!ut）
  * @param {string} fileName - 文件名
  * @returns {boolean}
  */
 function isIncompleteFile(fileName) {
-  return fileName.toLowerCase().endsWith(XLTD_SUFFIX);
+  const lower = fileName.toLowerCase();
+  return INCOMPLETE_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
 /**
@@ -330,6 +339,8 @@ async function moveCompletedFiles({ sourceDir, targetDir, onProgress }) {
 
 /**
  * 跨盘移动：递归复制后删除源
+ * 注意：如果源文件删除失败，目标副本会残留（不回滚已有副本），
+ *       调用方应在错误信息中提示用户可能存在重复副本。
  * @param {string} src - 源路径
  * @param {string} dest - 目标路径
  */
@@ -338,7 +349,12 @@ function moveCrossDisk(src, dest) {
 
   if (stat.isFile()) {
     fs.copyFileSync(src, dest);
-    fs.unlinkSync(src);
+    try {
+      fs.unlinkSync(src);
+    } catch (e) {
+      // 源删除失败：目标副本已存在，报错并提示用户
+      throw new Error(`文件已复制到目标但源文件删除失败: ${e.message}（目标副本: ${dest}，请手动清理源文件: ${src}）`);
+    }
     return;
   }
 

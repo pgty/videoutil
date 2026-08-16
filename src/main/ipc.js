@@ -10,7 +10,21 @@ const { loadConfig, saveConfig, getDefaultConfig, updateConfigSection } = requir
 const { mergeVideos } = require('./ffmpeg');
 const { moveCompletedFiles, scanSourceDirectory } = require('./thunder-mover');
 const { BUILTIN_RULES, previewClean, executeClean, previewExtract, executeExtract } = require('./file-cleaner');
-const { scanDuplicates, deleteFile, deleteBatch } = require('./duplicate-finder');
+const { scanDuplicates, deleteFile, deleteBatch, collectFiles } = require('./duplicate-finder');
+const { getDiskIdentifier } = require('./disk-identifier');
+const {
+  saveIndexFile,
+  loadIndexFile,
+  listIndexFiles,
+  deleteIndexFile,
+  updateIndexFile,
+  updateIndexTag,
+  createIndexData,
+  generateIndexFileName,
+  compareFiles,
+  extractExternalFiles,
+  getConfigDir: getIndexConfigDir
+} = require('./file-index');
 
 /**
  * 路径安全校验：检查路径是否为合法的本地文件/网络路径
@@ -18,6 +32,9 @@ const { scanDuplicates, deleteFile, deleteBatch } = require('./duplicate-finder'
  * @param {string} filePath - 待校验的文件路径
  * @returns {{ valid: boolean, error?: string }}
  */
+
+// 合并任务互斥锁：防止并发合并导致临时文件冲突
+let mergeLock = false;
 function validatePath(filePath) {
   if (!filePath || typeof filePath !== 'string') {
     return { valid: false, error: '路径为空' };
@@ -106,6 +123,11 @@ function registerIpcHandlers() {
     const { files, outputPath, rememberLastPath } = payload;
     const win = BrowserWindow.fromWebContents(event.sender);
 
+    // 并发互斥：同一时间只允许一个合并任务
+    if (mergeLock) {
+      return { success: false, error: '已有合并任务正在进行，请等待完成' };
+    }
+
     // 校验
     if (!files || files.length === 0) {
       return { success: false, error: '文件列表为空' };
@@ -139,6 +161,7 @@ function registerIpcHandlers() {
     }
 
     try {
+      mergeLock = true;
       await mergeVideos({
         files,
         outputPath,
@@ -156,6 +179,8 @@ function registerIpcHandlers() {
       return { success: true, outputPath };
     } catch (err) {
       return { success: false, error: err.message };
+    } finally {
+      mergeLock = false;
     }
   });
 
@@ -505,9 +530,9 @@ function registerIpcHandlers() {
     }
   });
 
-  // ── 重复文件查找：扫描 ──
+  // ── 重复文件查找：扫描（支持合并外部索引） ──
   ipcMain.handle('duplicate:scan', async (event, payload) => {
-    const { dirs, ignoreDirs, keepStrategy } = payload;
+    const { dirs, ignoreDirs, keepStrategy, indexFiles, mergeWithIndex } = payload;
     if (!dirs || dirs.length === 0) {
       return { success: false, error: '请至少选择一个目录' };
     }
@@ -525,8 +550,235 @@ function registerIpcHandlers() {
     });
 
     try {
-      const result = scanDuplicates(dirs, ignoreDirs || ['bin'], keepStrategy || 'pathFirst');
+      // 加载外部索引文件并提取文件列表
+      let externalFiles = [];
+      if (mergeWithIndex && indexFiles && indexFiles.length > 0) {
+        const loadedIndices = [];
+        for (const idxPath of indexFiles) {
+          const result = loadIndexFile(idxPath);
+          if (result.success) {
+            loadedIndices.push(result.data);
+          }
+        }
+        externalFiles = extractExternalFiles(loadedIndices);
+      }
+
+      const result = scanDuplicates(dirs, ignoreDirs || ['bin'], keepStrategy || 'pathFirst', externalFiles);
       return { success: true, ...result };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  // ── 文件索引：获取磁盘唯一标识 ──
+  ipcMain.handle('index:getDiskId', async (event, payload) => {
+    const { scanDir } = payload;
+    if (!scanDir) {
+      return { success: false, error: '扫描目录为空' };
+    }
+    const dirCheck = validatePath(scanDir);
+    if (!dirCheck.valid) {
+      return { success: false, error: `路径校验失败: ${dirCheck.error}` };
+    }
+    try {
+      const diskInfo = await getDiskIdentifier(scanDir);
+      if (!diskInfo) {
+        return { success: false, error: '无法获取磁盘标识' };
+      }
+      return { success: true, ...diskInfo };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  // ── 文件索引：扫描当前盘并保存索引 ──
+  ipcMain.handle('index:save', async (event, payload) => {
+    const { scanDirs, ignoreDirs, tag, diskId, filePath } = payload;
+    if (!scanDirs || scanDirs.length === 0) {
+      return { success: false, error: '请至少选择一个扫描目录' };
+    }
+    const dirsCheck = validatePaths(scanDirs);
+    if (!dirsCheck.valid) {
+      return { success: false, error: `扫描目录校验失败: ${dirsCheck.error}` };
+    }
+
+    try {
+      // 收集当前盘的文件
+      const allFiles = [];
+      for (const dir of scanDirs) {
+        if (!fs.existsSync(dir)) continue;
+        const files = collectFiles(dir, ignoreDirs || ['bin']);
+        allFiles.push(...files);
+      }
+
+      // 创建索引数据
+      const indexData = createIndexData({
+        diskId: diskId || 'unknown',
+        tag: tag || '',
+        scanDirs,
+        ignoreDirs: ignoreDirs || ['bin'],
+        files: allFiles
+      });
+
+      // 保存
+      const result = saveIndexFile(indexData, filePath);
+      if (result.success) {
+        return { success: true, filePath: result.filePath, fileCount: allFiles.length, indexData };
+      }
+      return result;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  // ── 文件索引：更新已有索引文件 ──
+  ipcMain.handle('index:update', async (event, payload) => {
+    const { filePath, scanDirs, ignoreDirs } = payload;
+    if (!filePath) {
+      return { success: false, error: '索引文件路径为空' };
+    }
+    const pathCheck = validatePath(filePath);
+    if (!pathCheck.valid) {
+      return { success: false, error: `路径校验失败: ${pathCheck.error}` };
+    }
+
+    try {
+      // 收集当前盘的文件
+      const allFiles = [];
+      for (const dir of (scanDirs || [])) {
+        if (!fs.existsSync(dir)) continue;
+        const files = collectFiles(dir, ignoreDirs || ['bin']);
+        allFiles.push(...files);
+      }
+
+      const result = updateIndexFile(filePath, allFiles, scanDirs, ignoreDirs);
+      return result;
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  // ── 文件索引：加载索引文件 ──
+  ipcMain.handle('index:load', async (event, payload) => {
+    const { filePath } = payload;
+    if (!filePath) {
+      return { success: false, error: '索引文件路径为空' };
+    }
+    const pathCheck = validatePath(filePath);
+    if (!pathCheck.valid) {
+      return { success: false, error: `路径校验失败: ${pathCheck.error}` };
+    }
+    const result = loadIndexFile(filePath);
+    return result;
+  });
+
+  // ── 文件索引：修改索引标签 ──
+  ipcMain.handle('index:updateTag', async (event, payload) => {
+    const { filePath, newTag } = payload;
+    if (!filePath) {
+      return { success: false, error: '索引文件路径为空' };
+    }
+    const pathCheck = validatePath(filePath);
+    if (!pathCheck.valid) {
+      return { success: false, error: `路径校验失败: ${pathCheck.error}` };
+    }
+    return updateIndexTag(filePath, newTag);
+  });
+
+  // ── 文件索引：列出 config 目录下的索引文件 ──
+  ipcMain.handle('index:list', async (event, payload) => {
+    const { dir } = payload || {};
+    const targetDir = dir || getIndexConfigDir();
+    try {
+      const files = listIndexFiles(targetDir);
+      return { success: true, files, configDir: targetDir };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  // ── 文件索引：删除索引文件 ──
+  ipcMain.handle('index:delete', async (event, payload) => {
+    const { filePath } = payload;
+    if (!filePath) {
+      return { success: false, error: '索引文件路径为空' };
+    }
+    const pathCheck = validatePath(filePath);
+    if (!pathCheck.valid) {
+      return { success: false, error: `路径校验失败: ${pathCheck.error}` };
+    }
+    return deleteIndexFile(filePath);
+  });
+
+  // ── 文件索引：选择索引文件（文件选择对话框） ──
+  ipcMain.handle('index:selectFiles', async (event, options) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const defaultOpts = {
+      title: '选择索引文件',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: '文件索引', extensions: ['fidx'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    };
+    const result = await dialog.showOpenDialog(win, { ...defaultOpts, ...options });
+    return result.canceled ? [] : result.filePaths;
+  });
+
+  // ── 文件索引：选择保存路径 ──
+  ipcMain.handle('index:selectSavePath', async (event, options) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const defaultOpts = {
+      title: '选择索引文件保存位置',
+      properties: ['openDirectory', 'createDirectory']
+    };
+    const result = await dialog.showOpenDialog(win, { ...defaultOpts, ...options });
+    return result.canceled ? null : result.filePaths[0];
+  });
+
+  // ── 文件索引：比对当前扫描与索引文件 ──
+  ipcMain.handle('index:compare', async (event, payload) => {
+    const { scanDirs, ignoreDirs, indexFilePath } = payload;
+    if (!scanDirs || scanDirs.length === 0) {
+      return { success: false, error: '请至少选择一个扫描目录' };
+    }
+    if (!indexFilePath) {
+      return { success: false, error: '索引文件路径为空' };
+    }
+
+    const dirsCheck = validatePaths(scanDirs);
+    if (!dirsCheck.valid) {
+      return { success: false, error: `扫描目录校验失败: ${dirsCheck.error}` };
+    }
+    const idxCheck = validatePath(indexFilePath);
+    if (!idxCheck.valid) {
+      return { success: false, error: `索引文件路径校验失败: ${idxCheck.error}` };
+    }
+
+    try {
+      // 收集当前盘的文件
+      const allFiles = [];
+      for (const dir of scanDirs) {
+        if (!fs.existsSync(dir)) continue;
+        const files = collectFiles(dir, ignoreDirs || ['bin']);
+        allFiles.push(...files);
+      }
+
+      // 加载索引文件
+      const indexResult = loadIndexFile(indexFilePath);
+      if (!indexResult.success) {
+        return indexResult;
+      }
+
+      // 比对
+      const diff = compareFiles(allFiles, indexResult.data);
+
+      return {
+        success: true,
+        diff,
+        indexData: indexResult.data,
+        currentFileCount: allFiles.length
+      };
     } catch (err) {
       return { success: false, error: err.message };
     }

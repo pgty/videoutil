@@ -81,6 +81,14 @@ function escapeRegex(str) {
 }
 
 /**
+ * 预编译内置规则的正则表达式（避免每次调用都重新编译）
+ */
+const COMPILED_BUILTIN_RULES = BUILTIN_RULES.map((rule) => ({
+  ...rule,
+  regex: new RegExp(rule.pattern)
+}));
+
+/**
  * 对单个文件名应用清洗规则
  * 先尝试内置正则规则（只命中第一个匹配），再应用自定义规则
  * @param {string} fileName - 原始文件名
@@ -90,11 +98,10 @@ function escapeRegex(str) {
 function cleanFileName(fileName, customRules) {
   let result = fileName;
 
-  // 1. 内置规则：只命中第一个匹配就停止
-  for (const rule of BUILTIN_RULES) {
-    const regex = new RegExp(rule.pattern);
-    if (regex.test(result)) {
-      result = result.replace(regex, rule.replacement);
+  // 1. 内置规则：只命中第一个匹配就停止（使用预编译正则）
+  for (const rule of COMPILED_BUILTIN_RULES) {
+    if (rule.regex.test(result)) {
+      result = result.replace(rule.regex, rule.replacement);
       break;
     }
   }
@@ -554,13 +561,18 @@ function deleteEmptyDirs(rootDir) {
 }
 
 /**
- * 跨盘移动
+ * 跨盘移动（文件提取用）
+ * 注意：如果源文件删除失败，目标副本会残留，错误信息中提示用户。
  */
 function moveCrossDisk(src, dest) {
   const stat = fs.statSync(src);
   if (stat.isFile()) {
     fs.copyFileSync(src, dest);
-    fs.unlinkSync(src);
+    try {
+      fs.unlinkSync(src);
+    } catch (e) {
+      throw new Error(`文件已复制但源文件删除失败: ${e.message}（请手动清理源文件: ${src}）`);
+    }
     return;
   }
   // 目录递归

@@ -126,13 +126,35 @@ function collectFiles(dir, ignoreDirs) {
  *     allSameSize, duplicate, canAutoProcess, keepIndex
  *   }>
  */
-function scanDuplicates(dirs, ignoreDirs, keepStrategy) {
+function scanDuplicates(dirs, ignoreDirs, keepStrategy, externalFiles) {
   const allFiles = [];
+  const currentDrivePaths = new Set(); // 当前盘的文件路径集合（用于区分来源）
 
   for (const dir of dirs) {
     if (!dir || !fs.existsSync(dir)) continue;
     const files = collectFiles(dir, ignoreDirs);
+    for (const f of files) {
+      f.source = 'drive'; // 标记来源为当前扫描的硬盘
+      currentDrivePaths.add(f.path.toLowerCase());
+    }
     allFiles.push(...files);
+  }
+
+  // 合并外部索引文件中的文件（来自其他硬盘的索引）
+  if (externalFiles && externalFiles.length > 0) {
+    for (const f of externalFiles) {
+      // 跳过与当前盘重复的路径（避免同一文件被同时计入）
+      if (currentDrivePaths.has(f.path.toLowerCase())) continue;
+      allFiles.push({
+        name: f.name,
+        path: f.path,
+        size: f.size,
+        dir: f.dir || '',
+        source: f.source || 'index',
+        diskId: f.diskId || '',
+        tag: f.tag || ''
+      });
+    }
   }
 
   // 按文件名分组
@@ -160,7 +182,10 @@ function scanDuplicates(dirs, ignoreDirs, keepStrategy) {
       path: f.path,
       size: f.size,
       dir: f.dir,
-      sizeFormatted: formatSize(f.size)
+      sizeFormatted: formatSize(f.size),
+      source: f.source || 'drive',
+      diskId: f.diskId || '',
+      tag: f.tag || ''
     }));
 
     // 按保留策略计算默认保留的文件索引
@@ -260,6 +285,7 @@ function formatSize(bytes) {
 
 module.exports = {
   scanDuplicates,
+  collectFiles,
   deleteFile,
   deleteBatch,
   computeKeepIndex,

@@ -197,9 +197,9 @@ async function mergeVideos({ files, outputPath, onProgress }) {
     totalDuration += dur;
   }
 
-  // 生成临时 filelist.txt
+  // 生成临时 filelist.txt（用 Date.now + 随机数避免并发冲突）
   const tmpDir = os.tmpdir();
-  const fileListPath = path.join(tmpDir, `videomerger_filelist_${Date.now()}.txt`);
+  const fileListPath = path.join(tmpDir, `videomerger_filelist_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.txt`);
   const fileListContent = generateFileListContent(files);
   fs.writeFileSync(fileListPath, fileListContent, 'utf-8');
 
