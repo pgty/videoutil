@@ -149,7 +149,13 @@ function loadIndexFile(filePath) {
       return { success: false, error: '索引文件不存在' };
     }
     const raw = fs.readFileSync(filePath, 'utf-8');
-    const data = JSON.parse(raw);
+    // 安全解析：使用 reviver 过滤 __proto__ 等危险键，防止原型污染
+    const data = JSON.parse(raw, (key, value) => {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        return undefined;
+      }
+      return value;
+    });
 
     // 基本校验
     if (!data.version || !data.diskId || !Array.isArray(data.files)) {

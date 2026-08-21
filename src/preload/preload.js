@@ -106,6 +106,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   selectIndexFiles: (options) => ipcRenderer.invoke('index:selectFiles', options),
   selectIndexSavePath: (options) => ipcRenderer.invoke('index:selectSavePath', options),
   compareWithIndex: (payload) => ipcRenderer.invoke('index:compare', payload),
+  pathExists: (targetPath) => ipcRenderer.invoke('fs:exists', targetPath),
 
   // ── 平台信息 ──
   platform: process.platform,

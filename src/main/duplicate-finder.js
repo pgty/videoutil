@@ -30,6 +30,30 @@ function computeKeepIndex(files, strategy) {
   if (!files || files.length === 0) return -1;
   if (files.length === 1) return 0;
 
+  // 安全策略：混合来源组（同时含 drive 和 index 来源）优先保留本地文件（source==='drive'），
+  // 防止保留索引项而导致本地文件被删除
+  const hasDrive = files.some((f) => f.source !== 'index');
+  const hasIndex = files.some((f) => f.source === 'index');
+  if (hasDrive && hasIndex) {
+    // 仅在本地文件中按策略选择保留项
+    const localIndices = files.map((f, i) => ({ idx: i, f })).filter((x) => x.f.source !== 'index');
+    if (localIndices.length > 0) {
+      const localFiles = localIndices.map((x) => x.f);
+      const localKeepIdx = computeKeepIndexInner(localFiles, strategy);
+      return localIndices[localKeepIdx].idx;
+    }
+  }
+
+  return computeKeepIndexInner(files, strategy);
+}
+
+/**
+ * 实际的保留策略计算（内部函数）
+ */
+function computeKeepIndexInner(files, strategy) {
+  if (!files || files.length === 0) return -1;
+  if (files.length === 1) return 0;
+
   switch (strategy) {
     case 'largest':
       // 保留容量最大的；并列时取第一个遇到的
@@ -231,10 +255,21 @@ function scanDuplicates(dirs, ignoreDirs, keepStrategy, externalFiles) {
  * @param {string} filePath
  * @returns {{ success: boolean, error?: string }}
  */
-function deleteFile(filePath) {
+function deleteFile(filePath, expectedSize) {
   try {
     if (!fs.existsSync(filePath)) {
       return { success: false, error: '文件不存在' };
+    }
+    // 如果传入了期望大小，做 re-stat 校验防止竞态（文件被替换）
+    if (typeof expectedSize === 'number' && expectedSize > 0) {
+      try {
+        const currentStat = fs.statSync(filePath);
+        if (currentStat.size !== expectedSize) {
+          return { success: false, error: `文件大小已变化（期望 ${expectedSize}，实际 ${currentStat.size}），可能被替换，已跳过删除` };
+        }
+      } catch (e) {
+        return { success: false, error: '无法获取文件状态: ' + e.message };
+      }
     }
     fs.unlinkSync(filePath);
     return { success: true };
@@ -247,26 +282,30 @@ function deleteFile(filePath) {
  * 批量删除文件（按保留策略标记，删除未保留的文件）
  * 调用方需自行排除要保留的文件，只传入要删除的路径
  *
- * @param {Array<Array<string>>} fileGroups - 每组要删除的文件路径列表（已排除保留的文件）
+ * @param {Array<Array<string|{path,size}>>} fileGroups - 每组要删除的文件项（路径字符串或含 size 的对象）
  * @param {function} [onProgress] - 进度回调
  * @returns {{ deleted, errors }}
  */
 function deleteBatch(fileGroups, onProgress) {
-  const allFiles = fileGroups.flat();
-  const total = allFiles.length;
+  // 展平并归一化：支持纯路径字符串或 {path, size} 对象
+  const allItems = fileGroups.flat().map((item) => {
+    if (typeof item === 'string') return { path: item, size: null };
+    return { path: item.path, size: item.size || null };
+  });
+  const total = allItems.length;
   let deleted = 0;
   const errors = [];
   let processed = 0;
 
-  for (const filePath of allFiles) {
+  for (const item of allItems) {
     processed++;
-    const result = deleteFile(filePath);
+    const result = deleteFile(item.path, item.size);
     if (result.success) {
       deleted++;
-      if (onProgress) onProgress({ filePath, action: 'delete', processed, total });
+      if (onProgress) onProgress({ filePath: item.path, action: 'delete', processed, total });
     } else {
-      errors.push({ path: filePath, error: result.error });
-      if (onProgress) onProgress({ filePath, action: 'error', error: result.error, processed, total });
+      errors.push({ path: item.path, error: result.error });
+      if (onProgress) onProgress({ filePath: item.path, action: 'error', error: result.error, processed, total });
     }
   }
 

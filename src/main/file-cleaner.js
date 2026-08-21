@@ -578,8 +578,27 @@ function moveCrossDisk(src, dest) {
   // 目录递归
   if (!fs.existsSync(dest)) fs.mkdirSync(dest, { recursive: true });
   const entries = fs.readdirSync(src, { withFileTypes: true });
-  for (const entry of entries) {
-    moveCrossDisk(path.join(src, entry.name), path.join(dest, entry.name));
+  const copiedChildren = [];
+  try {
+    for (const entry of entries) {
+      const destChild = path.join(dest, entry.name);
+      moveCrossDisk(path.join(src, entry.name), destChild);
+      copiedChildren.push(destChild);
+    }
+  } catch (e) {
+    // 子文件处理失败：清理已复制的目标副本
+    for (const copied of copiedChildren) {
+      try {
+        if (fs.statSync(copied).isDirectory()) {
+          fs.rmSync(copied, { recursive: true, force: true });
+        } else {
+          fs.unlinkSync(copied);
+        }
+      } catch (_) {
+        // 忽略清理失败
+      }
+    }
+    throw new Error(`目录跨盘移动失败: ${e.message}（已回滚已复制的文件）`);
   }
   fs.rmdirSync(src);
 }

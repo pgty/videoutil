@@ -1,7 +1,8 @@
 # videoUtil — 设计文档 & 任务上下文
 
-> **用途**：本文档记录视频合并桌面应用的完整设计方案与讨论结论。  
-> 将此文档交给 AI 并说"继续任务"，即可恢复全部上下文继续开发。
+> **用途**：本文档记录媒体工具箱（VideoUtil）的完整设计方案与讨论结论。  
+> 将此文档交给 AI 并说"继续任务"，即可恢复全部上下文继续开发。  
+> 本文档已对齐**当前实际代码（v2.0.33，7 个功能页面 + 文件索引）**。`README.md` 与本文档为权威设计来源；早期版本仅描述 3 个 Tab，已作废。
 
 ---
 
@@ -11,11 +12,11 @@
 |------|------|
 | 需求讨论 | ✅ 已完成 |
 | 架构设计 | ✅ 已完成 |
-| UI 设计 | ✅ 已完成 |
-| 智能命名算法 | ✅ 已完成 |
-| 编码实现 | ✅ 已完成 |
-| 测试 | ⬜ 待开始 |
-| 打包 | ⬜ 待开始 |
+| UI 设计 | ✅ 已完成（7 页面） |
+| 核心编码 | ✅ 已完成 |
+| 代码审查 | ✅ 已完成（两轮，见 `code-review-report.md` / `code-review-report-2.md`） |
+| 功能测试 | ⬜ 待开始 |
+| 打包测试 | ⬜ 待开始（win/mac） |
 
 **下一步**：进行功能测试与打包。使用 `npm start` 启动应用，`npm run build:win` 打包 Windows 版本。
 
@@ -25,24 +26,22 @@
 
 ### 1.1 目标
 
-开发一个跨平台（Windows + macOS）的视频合并桌面应用，用户将分割的视频片段拖拽到界面，自动推导合并文件名，指定输出路径后一键合并。
+开发一个跨平台（Windows + macOS）的媒体处理桌面工具箱，包含多个独立工具：视频合并、批量建目录、迅雷下载移动、文件名清洗 / 文件提取、重复文件查找（含跨盘索引去重）。
 
 ### 1.2 背景
 
-此前有一个 Python 版本的视频合并脚本（`VideoMerger.py`），使用 ffmpeg concat copy 模式合并视频。本次开发为**全新独立项目**，与 Python 版无任何关系，仅参考其合并逻辑。
+此前有一个 Python 版本的视频合并脚本（`VideoMerger.py`），使用 ffmpeg concat copy 模式合并视频。本次开发为**全新独立项目**，与 Python 版无任何关系，仅参考其合并逻辑。后续迭代逐步加入了文件清洗、提取、迅雷移动、重复查找、跨盘索引等模块。
 
-### 1.3 核心需求
+### 1.3 核心需求 / 功能清单
 
-1. **拖拽导入**：将待合并的视频文件直接拖拽到 UI 上，支持多文件同时拖入
-2. **智能命名**：根据拖入文件的文件名，自动提取公共前缀推导出合并后文件名，用户可手动修改
-3. **指定输出路径**：可选择合并后文件的保存路径
-4. **路径记忆**：记住上一次使用的输出路径，下次打开自动填入
-5. **默认路径**：可设定一个默认输出路径
-6. **拖拽排序**：拖入的文件可在列表中任意拖动调整顺序，决定合并先后
-7. **自包含**：打包后无需安装 Node.js / Python / ffmpeg 等任何依赖，下载即用
-8. **跨平台**：Windows 和 macOS 都能使用
-9. **合并后可选删除原文件**：提供选项，删除前弹确认框
-10. **所有设置持久化**：所有设置保存到配置文件，下次打开恢复；提供"恢复默认设置"按钮
+1. **视频合并**：拖拽导入、智能命名、指定输出路径、路径记忆、默认路径、拖拽排序、自包含、跨平台、合并后可选删除原文件、所有设置持久化。
+2. **批量建目录**：按序号区间批量创建文件夹，可选复制 `.bat` 脚本。
+3. **迅雷下载移动**：扫描迅雷目录，跳过未完成文件，移动到目标目录，重名处理，跨盘回滚。
+4. **文件名清洗**：内置正则规则 + 自定义字面规则，递归扫描，先预览后执行。
+5. **文件提取**：递归扫描一级子文件夹，按 TopN 最大文件 / 大小阈值提取到根目录，可删除剩余、删空文件夹。
+6. **重复文件查找**：同名 + 同大小判定重复，多种保留策略。
+7. **跨盘索引去重**：为每块盘生成 `.fidx` 索引，扫描当前盘时合并其他盘索引做跨盘去重；并支持当前扫描与历史索引的差异比对。
+8. **配置持久化 + 恢复默认**：所有设置保存到配置文件，下次打开恢复。
 
 ---
 
@@ -50,23 +49,35 @@
 
 | 模块 | 选型 | 说明 |
 |------|------|------|
-| 框架 | Electron | 跨平台桌面应用 |
+| 框架 | Electron 31 | 跨平台桌面应用 |
 | UI | 原生 HTML/CSS/JS | 零前端框架依赖，体积小 |
 | 拖拽排序 | 原生 HTML5 Drag & Drop API | 无第三方库 |
-| 文件拖入 | Electron webkitGetAsEntry API | 支持拖入文件夹外文件 |
-| 配置持久化 | 原生 fs + JSON | 不引入 electron-store，保持零依赖 |
+| 文件拖入 | Electron `webUtils.getPathForFile` | 获取真实文件路径（`sandbox:false` 必需） |
+| 配置持久化 | 原生 fs + JSON | 不引入 electron-store，含版本迁移机制 |
 | FFmpeg | 随应用打包 (extraResources) | Windows 用 ffmpeg.exe，macOS 用 ffmpeg |
-| 打包 | electron-builder | 支持 win/mac 双平台 |
+| 打包 | electron-builder | 支持 win(portable+nsis) / mac(dmg) 双平台 |
 | 依赖数 | 仅 electron + electron-builder(dev) | 最小依赖 |
 
 ### UI 风格
 
 - **浅色简洁**风格
-- 功能区域用 **Tab** 隔离，不全堆在一个页面
+- 功能区域用**左侧导航 + 单页切换**隔离（非 Tab 堆积）
+
+### 安全约束
+
+| 项 | 策略 |
+|----|------|
+| nodeIntegration | `false` |
+| contextIsolation | `true` |
+| sandbox | `false`（必须保留，preload 需 Node API） |
+| preload 脚本 | 通过 contextBridge 暴露白名单 API |
+| 远程内容 | 不加载任何远程 URL；外部链接 `setWindowOpenHandler` 拦截交系统浏览器 |
+| CSP | 设置 Content-Security-Policy |
+| 路径安全 | `validatePath()` 拒绝协议前缀 / 非绝对路径 / `..` 段；**允许 UNC**（NAS 需求） |
 
 ---
 
-## 3. 智能命名算法
+## 3. 智能命名算法（视频合并）
 
 ### 3.1 算法步骤
 
@@ -77,44 +88,22 @@ Step 1: 提取所有文件名的公共前缀 (Longest Common Prefix)
   Fc2ppv4846750-2.mp4   ├─► 公共前缀 = "Fc2ppv4846750-"
   Fc2ppv4846750-3.mp4  ─┘
 
-  clip01.mp4 ─┐
-  clip02.mp4  ├─► 公共前缀 = "clip0"
-  clip03.mp4 ─┘
-
-  视频_A.mp4 ─┐
-  视频_B.mp4  ├─► 公共前缀 = "视频_"
-  视频_C.mp4 ─┘
-
-Step 2: 去除尾部数字 + 分隔符
-
-  规则: 从公共前缀末尾往前，去掉连续的 [分隔符 + 数字]
+Step 2: 去除尾部 [分隔符 + 数字]
   分隔符清单: -, _, ., 空格, ()
 
   "Fc2ppv4846750-"  →  去掉 "-"      →  "Fc2ppv4846750"
-  "clip0"           →  去掉 "0"      →  "clip"
-  "视频_"           →  去掉 "_"      →  "视频"
+  "clip01.mp4"      →  公共前缀"clip0" → 去 "0" → "clip"
 
-Step 3: 边界情况处理
-
-  情况 A: 文件名之间无公共前缀
-    abc.mp4, xyz.mp4 → 公共前缀="" → 使用 "merged"
-
-  情况 B: 只有一个文件
-    直接用原名（去掉编号部分）
-
-  情况 C: 公共前缀去掉尾部后为空
-    1.mp4, 2.mp4 → 公共前缀="" → 使用 "merged"
-
-  情况 D: 前缀全是分隔符
-    _1.mp4, _2.mp4 → 去掉后为空 → 使用 "merged"
-
-  兜底: 如果去掉后为空 → 使用 "merged" 作为默认名
+Step 3: 边界情况
+  情况 A: 无公共前缀 → "merged"
+  情况 B: 只有一个文件 → 用原名（去掉编号）
+  情况 C/D: 去掉后为空 → "merged"
 ```
 
 ### 3.2 实现位置
 
 - 文件：`src/renderer/naming.js`
-- 纯函数，接收文件名数组，返回推导出的名称
+- 纯函数 `deriveMergedName(fileNames)`，接收文件名数组，返回推导出的名称。
 
 ---
 
@@ -129,22 +118,17 @@ Step 3: 边界情况处理
 │  │    (Node.js 环境)    │  │    (浏览器环境 / UI)    ││
 │  │                      │  │                        ││
 │  │  ┌────────────────┐  │  │  ┌──────────────────┐  ││
-│  │  │ FFmpeg 服务     │  │  │  │  拖拽区域         │  ││
-│  │  │ - 路径解析      │◄─┼──┼──┤  文件列表(可排序) │  ││
-│  │  │ - 合并执行      │  │  │  │  输出设置         │  ││
-│  │  │ - 进度回调      │──┼──┼─►│  进度显示         │  ││
-│  │  └────────────────┘  │  │  └──────────────────┘  ││
-│  │                      │  │                        ││
-│  │  ┌────────────────┐  │  │                        ││
-│  │  │ 配置持久化      │  │  │                        ││
-│  │  │ - 上次输出路径  │  │  │                        ││
-│  │  │ - 默认路径      │  │  │                        ││
-│  │  │ - 偏好设置      │  │  │                        ││
+│  │  │ FFmpeg 服务     │  │  │  │  视频合并 UI      │  ││
+│  │  │ 清洗/提取       │◄─┼──┼──│  批量建目录       │  ││
+│  │  │ 迅雷移动        │  │  │  │  迅雷移动 UI      │  ││
+│  │  │ 重复查找/索引   │──┼──┼─►│  清洗/提取 UI     │  ││
+│  │  └────────────────┘  │  │  │  重复查找/索引 UI  │  ││
+│  │  ┌────────────────┐  │  │  │  设置 / 关于       │  ││
+│  │  │ 配置持久化      │  │  │  └──────────────────┘  ││
+│  │  │ 磁盘标识        │  │  │                        ││
 │  │  └────────────────┘  │  │                        ││
-│  │                      │  │                        ││
 │  │  ┌────────────────┐  │  │                        ││
 │  │  │ 系统对话框      │  │  │                        ││
-│  │  │ - 选择目录      │  │  │                        ││
 │  │  └────────────────┘  │  │                        ││
 │  └─────────────────────┘  └────────────────────────┘│
 │            │                                          │
@@ -155,7 +139,6 @@ Step 3: 边界情况处理
 │            ▼                                          │
 │  ┌─────────────────────────────────────────────────┐ │
 │  │          Bundled FFmpeg (extraResources)         │ │
-│  │                                                   │ │
 │  │   Windows:  resources/ffmpeg-win/ffmpeg.exe      │ │
 │  │   macOS:    resources/ffmpeg-mac/ffmpeg          │ │
 │  └─────────────────────────────────────────────────┘ │
@@ -166,217 +149,126 @@ Step 3: 边界情况处理
 
 | 进程 | 职责 |
 |------|------|
-| Main Process | 窗口管理、ffmpeg 调用、文件系统操作、配置读写、系统对话框 |
+| Main Process | 窗口管理、ffmpeg 调用、文件系统操作、配置读写、系统对话框、磁盘标识、所有危险操作经 validatePath 把关 |
 | Preload | contextBridge 安全暴露 API，不暴露 nodeIntegration |
-| Renderer | UI 渲染、拖拽交互、拖拽排序、智能命名、进度展示 |
+| Renderer | UI 渲染、拖拽交互、拖拽排序、智能命名、进度展示、状态管理 |
 
-### IPC 通道设计
+### IPC 通道设计（invoke/handle 为主，进度用 webContents.send）
 
 | 通道名 | 方向 | 用途 |
 |--------|------|------|
-| `dialog:openFile` | Renderer → Main | 打开文件选择对话框 |
-| `dialog:openDirectory` | Renderer → Main | 打开目录选择对话框 |
-| `merge:start` | Renderer → Main | 启动合并任务 |
-| `merge:progress` | Main → Renderer | 进度回调 |
-| `merge:complete` | Main → Renderer | 合并完成 |
-| `merge:error` | Main → Renderer | 合并出错 |
-| `store:get` | Renderer → Main | 读取配置 |
-| `store:set` | Renderer → Main | 写入配置 |
-| `store:reset` | Renderer → Main | 恢复默认配置 |
-| `file:deleteOriginal` | Renderer → Main | 删除原始文件 |
-| `shell:openPath` | Renderer → Main | 在文件管理器中打开目录 |
+| `app:getVersion` | ← | 读 version.json |
+| `dialog:openFile` / `dialog:openDirectory` | Renderer→Main | 文件/目录选择 |
+| `merge:start` / `merge:progress` | 双向 | 启动合并 / 进度推送 |
+| `folder:batchCreate` / `folder:createProgress` | 双向 | 批量建目录 / 进度 |
+| `store:get` / `store:set` / `store:reset` | Renderer→Main | 配置读写/恢复默认 |
+| `file:deleteOriginal` / `file:getInfo` | Renderer→Main | 删原文件 / 取文件信息 |
+| `shell:openPath` | Renderer→Main | 文件管理器打开 |
+| `dialog:showMessageBox` | Renderer→Main | 确认弹窗 |
+| `thunder:scan` / `thunder:move` / `thunder:progress` | 双向 | 迅雷扫描/移动/进度 |
+| `clean:getRules` / `clean:preview` / `clean:execute` / `clean:progress` | 双向 | 文件名清洗 |
+| `extract:preview` / `extract:execute` / `extract:progress` | 双向 | 文件提取 |
+| `duplicate:scan` / `duplicate:delete` / `duplicate:deleteBatch` / `duplicate:progress` | 双向 | 重复查找/删除 |
+| `index:getDiskId` / `index:save` / `index:update` / `index:load` / `index:updateTag` / `index:list` / `index:delete` / `index:selectFiles` / `index:selectSavePath` / `index:compare` | Renderer→Main | 文件索引全套 |
+| `fs:exists` | Renderer→Main | 路径存在性 |
 
 ---
 
-## 5. UI 设计 (ASCII)
+## 5. UI 设计（当前 7 个 feature 页面）
 
-### 5.1 Tab 1: 合并
-
-```
-╔══════════════════════════════════════════════════════════════════════╗
-║  🎬 视频合并工具                                        ─  ☐  ✕      ║
-╠══════════════════════════════════════════════════════════════════════╣
-║                                                                        ║
-║  ┌──────────┐ ┌──────────┐ ┌──────────┐                               ║
-║  │  合并     │ │  设置     │ │  关于     │                               ║
-║  └──────────┘ └──────────┘ └──────────┘                               ║
-║  ▔▔▔▔▔▔▔                                                                 ║
-║                                                                        ║
-║  ┌──────────────────────────────────────────────────────────────────┐ ║
-║  │                                                                  │ ║
-║  │                    📁  拖拽视频文件到此处                          │ ║
-║  │                                                                  │ ║
-║  │                 或  [ 点击选择文件 ]                              │ ║
-║  │                                                                  │ ║
-║  │               支持: .mp4  .avi  .mov  .mkv                      │ ║
-║  └──────────────────────────────────────────────────────────────────┘ ║
-║                                                                        ║
-║  待合并文件 (3)                              [ 全部清空 ]              ║
-║  ┌────┬───┬──────────────────────────┬────────┬────────┬───┐         ║
-║  │ ☰  │ # │ 文件名                    │ 大小   │ 时长   │   │         ║
-║  ├────┼───┼──────────────────────────┼────────┼────────┼───┤         ║
-║  │ ☰  │ 1 │ Fc2ppv4846750-1.mp4      │ 245 MB │ 12:34  │ ✕ │         ║
-║  │ ☰  │ 2 │ Fc2ppv4846750-2.mp4      │ 198 MB │ 10:05  │ ✕ │         ║
-║  │ ☰  │ 3 │ Fc2ppv4846750-3.mp4      │ 312 MB │ 15:22  │ ✕ │         ║
-║  └────┴───┴──────────────────────────┴────────┴────────┴───┘         ║
-║  ☰ 拖动调整顺序 (上→下 = 合并前→后)                                    ║
-║                                                                        ║
-║  ┌─ 输出设置 ──────────────────────────────────────────────────────┐ ║
-║  │                                                                  │ ║
-║  │  文件名:  [ Fc2ppv4846750              ]  .mp4                   │ ║
-║  │            ↑ 自动提取，可手动修改                                 │ ║
-║  │                                                                  │ ║
-║  │  保存到:  [ D:\Videos\Merged          ] [ 浏览... ]              │ ║
-║  │            ↑ 记住上次路径                                         │ ║
-║  │                                                                  │ ║
-║  └──────────────────────────────────────────────────────────────────┘ ║
-║                                                                        ║
-║  [ 清空列表 ]                              [ 🔗 开始合并 ]            ║
-║                                                                        ║
-║  ┌─ 进度 ──────────────────────────────────────────────────────────┐ ║
-║  │  ████████████░░░░░░░░░░░░░░░░░░░  40%                          │ ║
-║  │  正在合并 (2/3): Fc2ppv4846750-2.mp4                            │ ║
-║  └──────────────────────────────────────────────────────────────────┘ ║
-║                                                                        ║
-╚══════════════════════════════════════════════════════════════════════╝
-```
-
-### 5.2 Tab 2: 设置
+侧边栏按钮 `data-feature`：
 
 ```
-╔══════════════════════════════════════════════════════════════════════╗
-║  🎬 视频合并工具                                        ─  ☐  ✕      ║
-╠══════════════════════════════════════════════════════════════════════╣
-║                                                                        ║
-║  ┌──────────┐ ┌──────────┐ ┌──────────┐                               ║
-║  │  合并     │ │  设置     │ │  关于     │                               ║
-║  └──────────┘ └──────────┘ └──────────┘                               ║
-║                ▔▔▔▔▔▔▔                                                 ║
-║                                                                        ║
-║  ┌─ 输出路径 ──────────────────────────────────────────────────────┐ ║
-║  │                                                                  │ ║
-║  │  默认输出目录:  [ D:\Videos\Merged      ] [ 浏览... ]            │ ║
-║  │  ☑ 记住上次使用的输出路径                                        │ ║
-║  │  ☐ 合并后自动打开输出目录                                        │ ║
-║  │                                                                  │ ║
-║  └──────────────────────────────────────────────────────────────────┘ ║
-║                                                                        ║
-║  ┌─ 合并选项 ─────────────────────────────────────────────────────┐ ║
-║  │                                                                  │ ║
-║  │  ☐ 合并后自动删除原始文件                                        │ ║
-║  │     (删除前弹出确认对话框)                                       │ ║
-║  │                                                                  │ ║
-║  │  默认排序方式:  [ 按文件名 ▼ ]                                   │ ║
-║  │     ○ 按文件名   ○ 按修改时间   ○ 按文件大小                    │ ║
-║  │                                                                  │ ║
-║  │  输出格式:  [ MP4 ▼ ]                                           │ ║
-║  │     ○ MP4   ○ MKV   ○ 保持原格式                                │ ║
-║  │                                                                  │ ║
-║  └──────────────────────────────────────────────────────────────────┘ ║
-║                                                                        ║
-║  ┌─ 文件过滤 ─────────────────────────────────────────────────────┐ ║
-║  │                                                                  │ ║
-║  │  支持的格式:                                                    │ ║
-║  │  ☑ .mp4   ☑ .avi   ☑ .mov   ☑ .mkv                            │ ║
-║  │  ☐ .flv   ☐ .wmv   ☐ .ts    ☐ .webm                            │ ║
-║  │                                                                  │ ║
-║  └──────────────────────────────────────────────────────────────────┘ ║
-║                                                                        ║
-║                              [ 恢复默认设置 ]                         ║
-║                                                                        ║
-╚══════════════════════════════════════════════════════════════════════╝
+[ 🎬 视频合并 ]   data-feature="merge"
+[ 📁 批量建目录 ] data-feature="folderCreator"
+[ ⚡ 迅雷移动 ]   data-feature="thunderMover"
+[ 🧹 文件名清洗 ] data-feature="fileCleaner"
+[ 🔍 重复查找 ]   data-feature="duplicateFinder"
+[ ⚙️ 设置 ]       data-feature="settings"
+[ ℹ️ 关于 ]       data-feature="about"
 ```
 
-### 5.3 Tab 3: 关于
+每个 feature 对应 `index.html` 中一个 `feature-xxx` 区块（默认 `feature-merge` 可见，其余隐藏）。
 
-```
-╔══════════════════════════════════════════════════════════════════════╗
-║  🎬 视频合并工具                                        ─  ☐  ✕      ║
-╠══════════════════════════════════════════════════════════════════════╣
-║                                                                        ║
-║  ┌──────────┐ ┌──────────┐ ┌──────────┐                               ║
-║  │  合并     │ │  设置     │ │  关于     │                               ║
-║  └──────────┘ └──────────┘ └──────────┘                               ║
-║                              ▔▔▔▔▔▔▔                                    ║
-║                                                                        ║
-║           🎬 视频合并工具                                               ║
-║                                                                        ║
-║           版本: 1.0.0                                                  ║
-║           引擎: Electron + FFmpeg                                     ║
-║           平台: Windows / macOS                                       ║
-║                                                                        ║
-║           ── 快捷键 ──                                                ║
-║           Ctrl/Cmd + O        选择文件                                ║
-║           Ctrl/Cmd + Enter    开始合并                                ║
-║           Delete              删除选中文件                            ║
-║                                                                        ║
-╚══════════════════════════════════════════════════════════════════════╝
-```
+### 5.1 视频合并页
+
+- 拖拽区（支持拖拽导入）；点击选择文件（`Ctrl/Cmd+O`）
+- 待合并文件列表：支持拖拽排序（☰）、显示大小/时长、可删除
+- 输出设置：合并后文件名（智能命名自动填，可改）、保存到目录（记住上次路径）
+- 开始合并（`Ctrl/Cmd+Enter`）、清空列表
+- 进度条 + 当前文件状态
+
+### 5.2 批量建目录页
+
+- 基础目录选择、起始/结束/步长、是否复制 `.bat` 脚本
+- 执行后展示创建数量 / 失败 / 已复制 bat 数；实时进度
+
+### 5.3 迅雷移动页
+
+- 迅雷目录 + 目标目录选择（记忆）
+- 「扫描预览」展示待移动/跳过列表（含跳过原因）
+- 「执行移动」+ 实时进度日志与汇总
+
+### 5.4 文件名清洗 / 文件提取页
+
+- **清洗**：选择目录、可选自定义规则（字面文本，逐个移除），预览改名后执行
+- **提取**：选择根目录、策略（TopN / 大小阈值）、重命名策略（括号/后缀）、是否删除剩余、是否删空文件夹，预览后执行
+
+### 5.5 重复查找页
+
+- 扫描目录（可多选）、忽略目录（默认 `bin`）、保留策略（pathFirst/largest/smallest/medium）
+- 文件索引区：选择/加载 `.fidx` 索引文件、是否合并索引去重、创建/更新当前盘索引、与索引比对差异
+- 结果分组展示（重复组 / 同名异大小组），手动选择保留项，批量自动删除（受数据丢失防护约束）
+
+### 5.6 设置页
+
+- 输出路径（默认输出目录、记住上次、合并后自动打开）
+- 合并选项（自动删原文件、默认排序、输出格式、支持格式）
+- 各模块上次的目录/参数（由 `persistSettings` 控制是否记忆）
+- 「恢复默认设置」
+
+### 5.7 关于页
+
+- 版本（读 `version.json`）、引擎 Electron + FFmpeg、平台、快捷键
 
 ---
 
 ## 6. 配置持久化设计
 
-### 6.1 配置文件结构
+### 6.1 配置文件结构（DEFAULT_CONFIG）
 
 ```json
 {
-  "output": {
-    "lastPath": "D:/Videos/Merged",
-    "defaultPath": "D:/Videos/Merged",
-    "rememberLastPath": true,
-    "autoOpenOutputDir": false,
-    "format": "mp4"
-  },
-  "merge": {
-    "autoDeleteOriginal": false,
-    "defaultSortBy": "name",
-    "supportedFormats": [".mp4", ".avi", ".mov", ".mkv"]
-  },
-  "ui": {
-    "lastTab": "merge",
-    "windowSize": { "width": 900, "height": 700 }
-  }
+  "configVersion": 2,
+  "output":     { "lastPath":"", "defaultPath":"", "rememberLastPath":true, "autoOpenOutputDir":false, "format":"mp4", "persistSettings":true },
+  "merge":      { "autoDeleteOriginal":false, "defaultSortBy":"name", "supportedFormats":[".mp4",".avi",".mov",".mkv"] },
+  "folderCreator": { "lastBaseDir":"", "lastStart":"", "lastEnd":"", "lastStep":"1", "copyBat":true, "persistSettings":true },
+  "thunderMover":  { "lastSourceDir":"", "lastTargetDir":"", "persistSettings":true },
+  "fileCleaner":   { "lastCleanDir":"", "lastExtractDir":"", "customRules":[], "extractStrategy":"topN", "extractTopN":1, "extractSizeThreshold":100, "deleteEmptyFolders":true, "deleteRemaining":false, "renameStrategy":"parenthesis", "persistSettings":true },
+  "duplicateFinder": { "lastScanDirs":[], "ignoreDirs":["bin"], "keepStrategy":"pathFirst", "lastIndexFiles":[], "mergeWithIndex":true, "maintainIndex":false, "lastTag":"", "persistSettings":true },
+  "ui":         { "lastFeature":"merge", "windowSize":{ "width":900, "height":700 } }
 }
 ```
 
-### 6.2 默认配置 (DEFAULT_CONFIG)
+### 6.2 版本迁移
 
-```json
-{
-  "output": {
-    "lastPath": "",
-    "defaultPath": "",
-    "rememberLastPath": true,
-    "autoOpenOutputDir": false,
-    "format": "mp4"
-  },
-  "merge": {
-    "autoDeleteOriginal": false,
-    "defaultSortBy": "name",
-    "supportedFormats": [".mp4", ".avi", ".mov", ".mkv"]
-  },
-  "ui": {
-    "lastTab": "merge",
-    "windowSize": { "width": 900, "height": 700 }
-  }
-}
-```
+`store.js` 维护 `CONFIG_VERSION` 与 `MIGRATIONS` 注册表。**修改 `DEFAULT_CONFIG` 结构时，必须 `CONFIG_VERSION + 1` 并写迁移函数**；启动用 `mergeConfig(DEFAULT_CONFIG, userConfig)` 兜底合并（防旧配置缺字段）。
 
 ### 6.3 配置文件位置
 
-- Windows: `%APPDATA%/video-merger-app/config.json`
-- macOS: `~/Library/Application Support/video-merger-app/config.json`
+- Portable：`process.env.PORTABLE_EXECUTABLE_DIR/config/config.json`
+- 开发模式：项目根 `config/config.json`
+- 兜底（exe 目录不可写）：`%APPDATA%/VideoUtil/config.json`
 
-使用 Electron 的 `app.getPath('userData')` 获取路径。
+> 设计原则：配置跟着程序走，不污染系统目录，卸载即干净。
 
-### 6.4 "恢复默认设置"逻辑
+### 6.4 恢复默认
 
-用 `DEFAULT_CONFIG` 深拷贝后覆盖 `config.json`，同时更新 UI。
+用 `DEFAULT_CONFIG` 深拷贝覆盖 `config.json`，同时更新 UI。
 
 ---
 
-## 7. FFmpeg 合并逻辑
+## 7. FFmpeg 合并逻辑（ffmpeg.js）
 
 ### 7.1 合并命令
 
@@ -389,235 +281,250 @@ ffmpeg -y -f concat -safe 0 -i filelist.txt -c copy -fflags +genpts -avoid_negat
 ```
 file '/path/to/video1.mp4'
 file '/path/to/video2.mp4'
-file '/path/to/video3.mp4'
 ```
 
-注意：路径中的单引号需要转义，Windows 路径中的反斜杠需要处理。
+注意：路径中的单引号需转义，Windows 路径中的反斜杠需处理。临时文件名带 `Date.now()` + 随机后缀防冲突；**必须在 `finally` 中 `cleanupTempFile()` 删除**（close / error 两路径都要）。
 
 ### 7.3 FFmpeg 路径解析优先级
 
-1. 打包后的 extraResources 中的 ffmpeg（根据平台选择）
-2. 开发模式下项目 `resources/` 目录中的 ffmpeg
+1. 打包后的 extraResources：`process.resourcesPath/ffmpeg/ffmpeg(.exe)`
+2. 开发模式：`resources/ffmpeg-win/ffmpeg.exe`
 3. 系统 PATH 中的 ffmpeg（兜底）
 
 ### 7.4 进度解析
 
-从 ffmpeg 的 stderr 输出中解析 `time=00:12:34` 字段，结合总时长计算百分比。  
-总时长可通过 `ffprobe` 获取所有片段时长之和，或在合并前预先探测。
+从 ffmpeg 的 stderr 解析 `time=HH:MM:SS` 字段，结合 `ffprobe` 总时长计算百分比。
 
-### 7.5 现有 ffmpeg 位置（开发参考）
+### 7.5 合并互斥与优雅退出
 
-Windows 版 FFmpeg 由仓库脚本下载并放入 `resources/ffmpeg-win/`（见 `scripts/download-ffmpeg.ps1` 与 README「克隆后必做」）：
-
-```
-# 下载后位置
-resources/ffmpeg-win/ffmpeg.exe
-resources/ffmpeg-win/ffprobe.exe
-```
-
-> 注意：仓库原有的 `ffmpeg/ffmpeg-8.1-essentials_build/`（仅含文档 / 预设 / LICENSE）未被任何代码引用，已从仓库移除；运行时依赖的是 `resources/ffmpeg-win/` 下的可执行文件。
-
-macOS 版 ffmpeg 需另外下载（静态编译版本）并放入 `resources/ffmpeg-mac/`。
+- `ipc.js` 的 `mergeLock` 保证同时只有一个合并任务；进行中再调返回「已有合并任务」。
+- `main.js` 的 `will-quit`：若 ffmpeg 正在运行，阻止立即退出，等待其结束（最多 30s）再 `app.exit(0)`，避免产生损坏文件；无活跃子进程则让 Electron 自然退出。
 
 ---
 
-## 8. 项目目录结构
+## 8. 文件名清洗 / 文件提取（file-cleaner.js）
+
+### 8.1 清洗规则
+
+- `BUILTIN_RULES`：一组正则（从早期 RenameFile.py 迁移），移除下载站广告前缀/后缀（域名类、清晰度标记类等）。
+- `COMPILED_BUILTIN_RULES`：模块加载时**预编译**正则（避免每次调用 new RegExp）。
+- `cleanFileName`：先对内置规则逐个 `test`，命中第一个即替换并停止；再应用用户自定义字面文本规则（转义后全局移除）；最后 `trim()`。
+- 递归 `collectAllFiles` 扫描；`executeClean` 处理重名（加 `(1)`）、跳过空名。
+
+### 8.2 文件提取
+
+- `collectSubfolders`：收集每个一级子文件夹内所有层级文件，各自独立处理。
+- 策略：
+  - `topN`：按大小降序取前 N 个
+  - `sizeThreshold`：取 ≥ 阈值（MB）的文件
+- `resolveTargetName` / `usedTargetNames`：跨文件夹同名冲突检测，按 `renameStrategy`（`parenthesis` 括号 ` (1)` / `suffix` 后缀 `_1`）生成唯一名。
+- `deleteRemaining`：标记非提取文件待删除；`deleteEmptyFolders`：递归删除空目录。
+- 跨盘移动：捕获 `EXDEV`，调 `moveCrossDisk`（复制+删除）；目录中途失败回滚已复制目标副本。
+
+---
+
+## 9. 重复文件查找与跨盘索引（duplicate-finder.js / file-index.js / disk-identifier.js）
+
+### 9.1 判定规则
+
+- 按文件名分组；**同名 + 同大小** → `duplicate:true`（真正的重复）；同名异大小 → 单独列出，可手动处理。
+- 无内容哈希校验（设计取舍：个人视频管理场景下同名+同大小已足够可靠，哈希全文件读取代价大；未来可对 `allSameSize` 组做前 1MB 抽样）。
+
+### 9.2 保留策略（computeKeepIndex）
+
+`pathFirst`（默认，按路径排序取第一）/ `largest` / `smallest` / `medium`（大小中位数）。
+
+### 9.3 跨盘索引去重
+
+- `file-index.js`：`.fidx` 为 JSON，结构含 `version`、`diskId`、`tag`、`scanInfo`、`files`。提供创建/加载/比对(`compareFiles`：added/removed/changed)/更新/删除。
+- `disk-identifier.js`：通过 `wmic`(SerialNumber + PNPDeviceID) + `vol`(卷序列号) + PowerShell(盘符→物理盘) 组合为 `diskId = SHA256(...)` 的前 16 位，**独立于盘符变化**标识磁盘。
+- 扫描去重时 `duplicate:scan` 可 `mergeWithIndex` 把外部 `.fidx`（标记 `source:'index'`）合并进扫描结果；用 `getDiskIdentifier` 取当前盘 `diskId`，**跳过与当前盘相同的索引**（本盘文件已在扫描中）。
+
+### 9.4 ⚠️ 数据丢失防护红线（来自 code-review-report-2.md，改动前必读）
+
+- `computeKeepIndex`：混合来源组（同时含 `drive` 和 `index`）**只在本地文件中选保留项**，绝不保留索引项而删本地文件。
+- 自动删除（`dfAutoDelete`）仅处理 `duplicate && files.length>1` 的组；含 `drive`/`index` 混合来源组在 UI 显示 🔒 并过滤出自动删除，**必须人工确认**。
+- `deleteFile` 做 `expectedSize` re-stat（`deleteBatch` 传 `{path,size}`），防止扫描到删除之间文件被替换导致误删新文件。
+- 确认弹窗文案如实提示「含索引来源文件的混合组将跳过自动删除，需手动确认」，不制造虚假安全感。
+
+---
+
+## 10. 迅雷下载移动（thunder-mover.js）
+
+### 10.1 未完成后缀识别
+
+`INCOMPLETE_SUFFIXES = ['.bt.xltd', '.xltd', '.aria2', '.!ut']`（覆盖迅雷/aria2/uTorrent/BitComet）。
+
+### 10.2 处理规则
+
+- 独立文件：无未完成后缀 → 移动；有 → 跳过
+- 文件夹：递归扫描任意层级含未完成后缀 → 整组跳过；否则整组移动
+- 重名：目标有同名自动追加 `(1)`/`(2)`
+- 跨盘：自动切复制+删除；源删除失败抛明确错误提示手动清理；目录中途失败回滚已复制目标副本
+
+---
+
+## 11. 项目目录结构（当前）
 
 ```
 videoUtil/
-├── package.json                  # 项目配置 + electron-builder 打包配置
-├── electron-builder.yml          # 打包配置（跨平台）
+├── package.json                  # 包名 media-toolbox，scripts: start/dev/build:win/build:mac/build:portable/build:installer
+├── version.json                  # { version, releaseDate }
+├── electron-builder.yml          # 打包配置（win: portable+nsis / mac: dmg）
+├── scripts/download-ffmpeg.ps1   # 下载 FFmpeg essentials
+├── build/icon.ico                # 应用图标（入库）
 ├── src/
 │   ├── main/
-│   │   ├── main.js               # 主进程入口，创建窗口
-│   │   ├── ffmpeg.js             # ffmpeg 路径解析 + 合并执行 + 进度解析
-│   │   ├── store.js              # 配置读写持久化
-│   │   └── ipc.js                # IPC 通道注册 (invoke/handle)
-│   ├── preload/
-│   │   └── preload.js            # contextBridge 安全暴露 API
+│   │   ├── main.js               # 主进程入口，创建窗口、生命周期
+│   │   ├── ipc.js                # IPC 通道注册 + validatePath
+│   │   ├── ffmpeg.js             # ffmpeg 路径解析 + 合并 + 进度 + 活跃进程
+│   │   ├── store.js              # 配置读写、DEFAULT_CONFIG、版本迁移
+│   │   ├── thunder-mover.js      # 迅雷扫描/移动
+│   │   ├── file-cleaner.js       # 清洗 + 提取
+│   │   ├── duplicate-finder.js   # 重复查找、保留策略、删除
+│   │   ├── file-index.js         # .fidx 索引
+│   │   └── disk-identifier.js    # 磁盘唯一标识
+│   ├── preload/preload.js        # contextBridge API
 │   └── renderer/
-│       ├── index.html            # 页面结构 (3个 Tab)
-│       ├── styles.css            # 浅色简洁风格样式
-│       ├── renderer.js           # 渲染进程主逻辑
-│       ├── drag-drop.js          # 拖拽导入逻辑
-│       ├── sortable-list.js      # 拖拽排序逻辑
-│       └── naming.js             # 智能命名算法
-├── resources/
-│   ├── ffmpeg-win/
-│   │   └── ffmpeg.exe            # Windows ffmpeg
-│   └── ffmpeg-mac/
-│       └── ffmpeg                # macOS ffmpeg
-└── build/
-    ├── icon.ico                  # Windows 图标
-    └── icon.icns                 # macOS 图标
+│       ├── index.html            # 7 个 feature 页面 + CSP
+│       ├── styles.css            # 浅色简洁
+│       ├── renderer.js           # 渲染主逻辑
+│       ├── drag-drop.js          # 拖拽导入
+│       ├── sortable-list.js      # 拖拽排序
+│       └── naming.js             # 智能命名
+├── resources/                    # 运行时 FFmpeg（脚本下载，gitignore）
+├── config/                       # 运行时配置（dev，gitignore）
+├── dist/ dist-build/ node_modules/  # 产物与依赖（gitignore）
+└── .workbuddy/                   # 本地 AI 工作记忆（gitignore）
 ```
 
 ---
 
-## 9. 关键流程
+## 12. 关键流程
 
-### 9.1 拖拽导入流程
-
-```
-用户拖入文件
-     │
-     ▼
-Renderer 获取文件路径列表 (webkitGetAsEntry / file.path)
-     │
-     ├──► 过滤视频格式 (根据设置中的 supportedFormats)
-     ├──► 提取公共前缀 → 智能命名 → 填入"合并后文件名"输入框
-     ├──► 渲染文件列表（支持拖拽排序）
-     │
-     ▼
-等待用户操作
-```
-
-### 9.2 合并流程
+### 12.1 视频合并流程
 
 ```
 用户点击"开始合并"
-     │
-     ▼
-Renderer → IPC invoke('merge:start') → Main Process
-     │
-     ├──► 校验: 文件列表非空、输出路径有效、文件名非空
-     ├──► 生成 filelist.txt（按排序顺序，处理路径转义）
-     ├──► 保存当前输出路径到配置 (如果 rememberLastPath=true)
-     ├──► 调用 ffmpeg concat 合并
-     │         │
-     │         ├──► 解析 stderr 进度 → IPC('merge:progress') → 更新进度条
-     │         │
-     │         └──► 合并完成
-     │
-     ├──► IPC('merge:complete') → Renderer 显示成功提示
-     │
-     ├──► 如果 autoOpenOutputDir=true → 打开输出目录
-     │
-     └──► 如果 autoDeleteOriginal=true
-              ├── 弹出确认对话框
-              └── 确认后删除原始文件
+  → Renderer invoke('merge:start') → Main
+    → 校验：文件非空、输出路径有效、mergeLock 未占用
+    → 生成 filelist.txt（随机名防冲突）
+    → 若 rememberLastPath 保存输出目录
+    → 调 ffmpeg concat 合并
+        → 解析 stderr 进度 → 'merge:progress' → 进度条
+    → 'merge:complete'（成功）→ 可选打开输出目录 / 删原文件（确认弹窗）
+  → finally: mergeLock 释放 + cleanupTempFile
 ```
 
-### 9.3 配置加载流程
+### 12.2 重复查找 + 跨盘索引流程
 
 ```
-App 启动
-     │
-     ▼
-Main Process 读取 config.json
-     │
-     ├──► 文件不存在 → 创建并写入 DEFAULT_CONFIG
-     ├──► 文件存在 → 读取并合并默认值（防止新增字段缺失）
-     │
-     ▼
-Renderer 启动时 IPC invoke('store:get') → 获取配置
-     │
-     ├──► 填充输出路径（上次路径 or 默认路径）
-     ├──► 填充设置 Tab 的各项选项
-     └──► 恢复上次打开的 Tab
+用户选扫描目录 + 加载 .fidx 索引（可选）
+  → Renderer invoke('duplicate:scan', { dirs, ignoreDirs, keepStrategy, indexFiles, mergeWithIndex })
+    → 校验目录存在（防止硬盘拔掉后用缓存/索引返回假结果）
+    → 取当前盘 diskId，过滤与本盘相同的索引
+    → extractExternalFiles 合并外部文件（source:'index'）
+    → scanDuplicates：按名分组、判 allSameSize、computeKeepIndex
+  → 返回 groups + stats
+  → UI 展示；批量自动删除仅允许纯本地 allSameSize 组（混合组 🔒 需手动）
+```
+
+### 12.3 配置加载流程
+
+```
+App 启动 → Main 读 config.json
+  → 不存在：写 DEFAULT_CONFIG
+  → 存在：mergeConfig(DEFAULT_CONFIG, migratedConfig) 兜底
+Renderer 启动 invoke('store:get') → 填充各页 + 恢复 lastFeature + 窗口大小
 ```
 
 ---
 
-## 10. electron-builder 打包配置要点
-
-### 10.1 关键配置
+## 13. electron-builder 打包配置要点
 
 ```yaml
 # electron-builder.yml
 appId: com.videoutil.app
 productName: VideoUtil
+icon: build/icon.ico
 directories:
   output: dist
 files:
   - src/**
   - package.json
+  - version.json
 extraResources:
   - from: resources/ffmpeg-win/
     to: ffmpeg/
     filter: ["**/*"]
-  # macOS 打包时使用 ffmpeg-mac
+win:
+  target: [portable, nsis]          # 同时出便携版与安装版
+portable:
+  artifactName: VideoUtil-Portable-${version}.exe
+nsis:
+  artifactName: VideoUtil-Setup-${version}.exe
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
 mac:
   category: public.app-category.video
-  target:
-    - dmg
-win:
-  target:
-    - nsis
+  target: dmg
 ```
 
-### 10.2 FFmpeg 路径在打包后的解析
-
-```javascript
-// 打包后 ffmpeg 路径
-const ffmpegPath = app.isPackaged
-  ? path.join(process.resourcesPath, 'ffmpeg', 'ffmpeg' + (process.platform === 'win32' ? '.exe' : ''))
-  : path.join(__dirname, '..', '..', 'resources', 'ffmpeg-win', 'ffmpeg.exe');
-```
-
-### 10.3 注意事项
+### 注意事项
 
 - macOS 的 ffmpeg 需要有执行权限 (`chmod +x`)
 - macOS 打包后可能需要签名才能运行
-- Windows NSIS 安装包可配置是否创建桌面快捷方式
-- FFmpeg 二进制文件较大（~80MB），会显著增加包体积
+- Windows NSIS 可配置是否创建桌面/开始菜单快捷方式
+- FFmpeg 二进制较大（~80MB），会显著增加包体积
+- 二进制不入库：`node_modules/`、`dist/`、`dist-build/`、`*.exe`、`resources/`、`config/` 均 gitignore；`build/icon.ico` 入库
 
 ---
 
-## 11. 安全策略
+## 14. 实现检查清单
 
-| 项目 | 策略 |
-|------|------|
-| nodeIntegration | `false` |
-| contextIsolation | `true` |
-| preload 脚本 | 通过 contextBridge 暴露白名单 API |
-| 远程内容 | 不加载任何远程 URL |
-| CSP | 设置 Content-Security-Policy |
-
----
-
-## 12. 实现检查清单
-
-开发时按以下顺序实现：
-
-- [x] 1. 初始化项目：`package.json`、目录结构
-- [x] 2. 主进程 `main.js`：创建窗口、加载页面
-- [x] 3. Preload `preload.js`：contextBridge API
-- [x] 4. 配置持久化 `store.js`：读写 config.json
-- [x] 5. IPC 通道 `ipc.js`：注册所有 invoke/handle
-- [x] 6. FFmpeg 服务 `ffmpeg.js`：路径解析、合并执行、进度解析
-- [x] 7. UI 页面 `index.html`：3 个 Tab 页面结构
-- [x] 8. 样式 `styles.css`：浅色简洁风格
-- [x] 9. 拖拽导入 `drag-drop.js`：文件拖入
-- [x] 10. 拖拽排序 `sortable-list.js`：列表排序
-- [x] 11. 智能命名 `naming.js`：公共前缀提取
-- [x] 12. 渲染主逻辑 `renderer.js`：串联所有功能
-- [x] 13. 设置页面交互：读写配置、恢复默认
-- [x] 14. 合并进度展示：进度条 + 状态文字
-- [x] 15. 合并后操作：打开目录、删除原文件
-- [x] 16. 快捷键绑定
-- [x] 17. electron-builder 打包配置
-- [ ] 18. Windows 打包测试
-- [ ] 19. macOS 打包测试
+- [x] 初始化项目：package.json、目录结构
+- [x] 主进程 main.js：创建窗口、加载页面、生命周期
+- [x] Preload preload.js：contextBridge API
+- [x] 配置持久化 store.js：读写 + 版本迁移
+- [x] IPC 通道 ipc.js：注册所有 invoke/handle + validatePath
+- [x] FFmpeg 服务 ffmpeg.js：路径解析、合并、进度、互斥、cleanup
+- [x] UI 页面 index.html：7 个 feature
+- [x] 样式 styles.css
+- [x] 拖拽导入 drag-drop.js
+- [x] 拖拽排序 sortable-list.js
+- [x] 智能命名 naming.js
+- [x] 渲染主逻辑 renderer.js
+- [x] 批量建目录 folder:batchCreate
+- [x] 迅雷移动 thunder-mover.js（含跨盘回滚）
+- [x] 文件名清洗 + 文件提取 file-cleaner.js
+- [x] 重复查找 duplicate-finder.js（保留策略）
+- [x] 跨盘索引 file-index.js + disk-identifier.js
+- [x] electron-builder 打包配置（win portable+nsis / mac dmg）
+- [x] 两轮代码审查（9 项修复 + 索引功能审查）
+- [ ] 功能测试
+- [ ] Windows 打包测试
+- [ ] macOS 打包测试
 
 ---
 
-## 13. 讨论记录摘要
+## 15. 讨论记录摘要
 
 | 轮次 | 用户要求 | 结论 |
 |------|----------|------|
-| 第1轮 | 用 Electron 实现视频合并，支持拖拽、智能命名、路径记忆、拖拽排序、自包含 | 确认需求，设计初步架构 |
-| 第2轮 | 跨平台(win+mac)、参考 Python 版仅看逻辑、要 ASCII 交互图、先聊方案 | 输出架构图 + UI 草图 + 技术选型 |
-| 第3轮 | UI 浅色简洁、智能命名深入设计、合并后可选删除原文件、所有设置持久化+恢复默认、Tab 分区、新项目独立开发 | 输出完整设计文档（即本文档） |
-| 第4轮 | 将讨论内容写入 MD 文档，包含所有状态，可随时恢复上下文 | 生成本文档 |
+| 早期 | 用 Electron 实现视频合并，支持拖拽/智能命名/路径记忆/拖拽排序/自包含 | 确认需求，设计初步架构（3 Tab 版本） |
+| 中期 | 扩展为媒体工具箱：批量建目录、迅雷移动、文件名清洗/提取 | 新增主进程模块，UI 扩展为多页面 |
+| 近期 | 重复文件查找 + 跨盘索引去重 | 新增 duplicate-finder/file-index/disk-identifier |
+| 审查 | 两轮代码审查，修复高危数据丢失路径等 | 见 code-review-report.md / -2.md |
+| 文档对齐 | README 与 Design 文档已漂移，需以 src/ 为准重写为 7 页面版本 | 本文档与 README 已对齐 v2.0.33 |
 
 ---
 
-## 14. 待确认/后续可能讨论
+## 16. 待确认 / 后续可能讨论
 
 - macOS ffmpeg 二进制文件获取方式（需下载静态编译版）
-- 应用图标设计
-- 是否需要多语言支持
-- 是否需要暗色模式
-- 是否需要批量合并多组视频
-- ffprobe 是否也需要打包（用于获取视频时长信息）
+- 应用图标（macOS `icon.icns`）
+- 是否需要多语言支持 / 暗色模式
+- 重复判定是否引入内容哈希（前 1MB 抽样）二次校验
+- 功能测试与 win/mac 打包测试
+- `disk-identifier.js` 在 Windows 11 上 wmic 已弃用，未来或迁移到 `Get-CimInstance`

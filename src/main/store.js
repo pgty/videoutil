@@ -55,7 +55,7 @@ const path = require('path');
    v6 — duplicateFinder 新增 keepStrategy 字段
    v7 — duplicateFinder 新增文件索引功能 (lastIndexFiles, mergeWithIndex, lastTag)
    ═══════════════════════════════════════ */
-const CONFIG_VERSION = 7;
+const CONFIG_VERSION = 8;
 
 /**
  * 默认配置
@@ -111,6 +111,7 @@ const DEFAULT_CONFIG = {
     // ── 文件索引功能 ──
     lastIndexFiles: [],      // 上次加载的索引文件路径列表（持久化）
     mergeWithIndex: true,    // 扫描时是否合并已加载的索引文件进行跨盘去重
+    maintainIndex: false,   // 扫描时是否自动维护当前盘的索引（检查/创建/更新）
     lastTag: '',             // 上次使用的索引标签
     persistSettings: true
   },
@@ -230,6 +231,18 @@ const MIGRATIONS = [
         }
         if (config.duplicateFinder.lastTag === undefined) {
           config.duplicateFinder.lastTag = '';
+        }
+      }
+      return config;
+    }
+  },
+  {
+    version: 8,
+    description: 'duplicateFinder 新增 maintainIndex 字段',
+    migrate(config) {
+      if (config.duplicateFinder) {
+        if (config.duplicateFinder.maintainIndex === undefined) {
+          config.duplicateFinder.maintainIndex = false;
         }
       }
       return config;

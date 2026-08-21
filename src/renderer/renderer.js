@@ -41,6 +41,7 @@
     // 文件索引状态
     dfLoadedIndices: [],      // 已加载的索引文件路径列表
     dfMergeWithIndex: true,   // 扫描时是否合并索引
+    dfMaintainIndex: false,   // 扫描时是否自动维护索引
     dfLastTag: '',            // 上次使用的索引标签
   };
 
@@ -201,6 +202,7 @@
     fePersist: document.getElementById('fe-persist'),
     dfPersist: document.getElementById('df-persist'),
     dfMergeIndex: document.getElementById('df-merge-index'),
+    dfMaintainIndex: document.getElementById('df-maintain-index'),
     // Toast
     toast: document.getElementById('toast')
   };
@@ -464,6 +466,7 @@
     const name = dom.outputName.value.trim();
     const ext = getOutputExtension();
     const baseName = name.replace(/\.[^.]+$/, '');
+    if (!dir) return '';
     // 规范化路径：确保目录和文件名之间只有一个分隔符
     const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
     const cleanDir = dir.replace(/[\\/]+$/, '');
@@ -1627,6 +1630,7 @@ function saveDfConfig() {
     keepStrategy: state.dfKeepStrategy,
     lastIndexFiles: state.dfLoadedIndices,
     mergeWithIndex: state.dfMergeWithIndex,
+    maintainIndex: state.dfMaintainIndex,
     lastTag: state.dfLastTag
   });
 }
@@ -1667,11 +1671,16 @@ function saveDfConfig() {
       return;
     }
 
-    dom.dfScan.disabled = true;
-    dom.dfScan.textContent = '🔍 扫描中...';
+    // 每次扫描都清空历史结果，确保是实时数据
+    state.dfScanResult = null;
     dom.dfStats.style.display = 'none';
     dom.dfAutoBar.style.display = 'none';
     dom.dfResults.style.display = 'none';
+    dom.dfGroupsList.innerHTML = '';
+    dom.dfProgressSection.style.display = 'none';
+
+    dom.dfScan.disabled = true;
+    dom.dfScan.textContent = '🔍 扫描中...';
 
     try {
       const result = await window.electronAPI.duplicateScan({
@@ -1698,8 +1707,10 @@ function saveDfConfig() {
         const label = strategyLabels[result.keepStrategy || state.dfKeepStrategy] || '路径优先';
         if (dom.dfAutoHint) dom.dfAutoHint.textContent = `自动处理：按保留策略（${label}）标记，删除其余文件`;
 
-        // 检查当前盘与索引的一致性
-        await dfCheckConsistency();
+        // 如果启用了「扫描时维护索引」，检查并提示创建/更新索引
+        if (state.dfMaintainIndex) {
+          await dfCheckMaintainIndex();
+        }
 
         showToast(
           `扫描完成：${result.stats.duplicateGroups} 个重复组，${result.stats.diffSizeGroups} 个同名异大小组`,
@@ -1843,13 +1854,21 @@ function renderDfResults(groups, keepStrategy) {
           const keepIdx = typeof group.keepIndex === 'number' ? group.keepIndex : 0;
           const toDeletePaths = group.files
             .filter((_, fi) => fi !== keepIdx)
-            .map((f) => f.path);
+            .filter((f) => f.source !== 'index') // 索引来源文件无法直接删除
+            .map((f) => ({ path: f.path, size: f.size }));
+          const skippedIndex = group.files.filter((f, fi) => fi !== keepIdx && f.source === 'index');
+
+          if (toDeletePaths.length === 0) {
+            showToast('该组中除保留项外均为索引来源文件，无法直接删除', 'info');
+            return;
+          }
+
           const keepPath = group.files[keepIdx] ? group.files[keepIdx].path : '';
           const fileName = group.fileName;
           const confirmed = await window.electronAPI.showMessageBox({
             title: '确认批量删除',
-            message: `确认保留所选文件，删除其余 ${toDeletePaths.length} 个文件？`,
-            detail: `文件名: ${fileName}\n保留: ${keepPath}\n删除:\n${toDeletePaths.map((p) => '  ' + p).join('\n')}`
+            message: `确认保留所选文件，删除其余 ${toDeletePaths.length} 个文件？` + (skippedIndex.length > 0 ? `\n（跳过 ${skippedIndex.length} 个索引来源文件）` : ''),
+            detail: `文件名: ${fileName}\n保留: ${keepPath}\n删除:\n${toDeletePaths.map((p) => '  ' + p.path).join('\n')}`
           });
           if (!confirmed) return;
 
@@ -2049,18 +2068,22 @@ function renderDfResults(groups, keepStrategy) {
     }
 
     // 收集所有可批量处理的组（duplicate=true 且 files.length > 1），
-    // 按保留策略排除保留项，其余删除。
+    // 按保留策略排除保留项，其余本地文件删除。
     // 同名异大小（duplicate=false）不纳入自动删除，需手动确认。
     const groupsToDelete = [];
     let totalToDelete = 0;
     for (const group of state.dfScanResult.groups) {
       if (group.duplicate && group.files.length > 1) {
         const keepIdx = typeof group.keepIndex === 'number' ? group.keepIndex : 0;
+        // 删除保留项之外的本地文件（索引来源文件无法删除，自动跳过）
         const toDelete = group.files
           .filter((_, fi) => fi !== keepIdx)
-          .map((f) => f.path);
-        groupsToDelete.push(toDelete);
-        totalToDelete += toDelete.length;
+          .filter((f) => f.source !== 'index')
+          .map((f) => ({ path: f.path, size: f.size }));
+        if (toDelete.length > 0) {
+          groupsToDelete.push(toDelete);
+          totalToDelete += toDelete.length;
+        }
       }
     }
 
@@ -2072,7 +2095,7 @@ function renderDfResults(groups, keepStrategy) {
     const confirmed = await window.electronAPI.showMessageBox({
       title: '确认自动删除',
       message: `将自动删除 ${totalToDelete} 个文件`,
-      detail: '每组按保留策略标记的文件将被保留，删除其余文件。\n仅处理完全重复的文件（同名同大小），同名异大小的文件需手动处理。'
+      detail: '每组按保留策略标记的文件将被保留，删除其余本地文件。\n仅处理完全重复的文件（同名同大小），同名异大小的文件需手动处理。\n索引来源的文件（其他硬盘）无法删除，将自动跳过。'
     });
     if (!confirmed) return;
 
@@ -2447,12 +2470,19 @@ function renderDfResults(groups, keepStrategy) {
   }
 
   /**
-   * 检查当前扫描结果与已加载索引的一致性
-   * 如果发现同一个 diskId 的索引文件且有差异，提示用户处理
+   * 扫描时自动维护索引
+   * - 获取当前盘的 diskId
+   * - 在已加载的索引中查找 diskId 匹配的
+   *   - 找到 → 比较差异，有差异则弹框询问是否更新
+   *   - 没找到 → 弹框询问是否创建索引
+   * - 新创建的索引自动加载到当前使用索引列表
    */
-  async function dfCheckConsistency() {
-    if (state.dfLoadedIndices.length === 0) return;
+  async function dfCheckMaintainIndex() {
     if (!state.dfScanDirs || state.dfScanDirs.length === 0) return;
+
+    // 扫描目录必须实际存在（移动硬盘拔掉、路径指向不存在的目录等情况下不提示索引操作）
+    const firstDir = state.dfScanDirs[0];
+    if (!firstDir || !await window.electronAPI.pathExists(firstDir)) return;
 
     // 获取当前盘的 diskId
     const diskResult = await window.electronAPI.getDiskId({
@@ -2463,68 +2493,106 @@ function renderDfResults(groups, keepStrategy) {
     const currentDiskId = diskResult.diskId;
 
     // 在已加载的索引中查找 diskId 匹配的
+    let matchedIndex = null;
+    let matchedIndexPath = null;
     for (const idxPath of state.dfLoadedIndices) {
       const loadResult = await window.electronAPI.loadIndex({ filePath: idxPath });
       if (!loadResult.success) continue;
-      const indexData = loadResult.data;
+      if (loadResult.data.diskId === currentDiskId) {
+        matchedIndex = loadResult.data;
+        matchedIndexPath = idxPath;
+        break;
+      }
+    }
 
-      // diskId 匹配 → 进行比对
-      if (indexData.diskId === currentDiskId) {
-        const compareResult = await window.electronAPI.compareWithIndex({
-          scanDirs: state.dfScanDirs,
-          ignoreDirs: state.dfIgnoreDirs,
-          indexFilePath: idxPath
+    if (matchedIndex && matchedIndexPath) {
+      // ── 已有索引 → 检查差异，有差异则询问是否更新 ──
+      const compareResult = await window.electronAPI.compareWithIndex({
+        scanDirs: state.dfScanDirs,
+        ignoreDirs: state.dfIgnoreDirs,
+        indexFilePath: matchedIndexPath
+      });
+
+      if (compareResult.success && !compareResult.diff.isConsistent) {
+        const diff = compareResult.diff;
+        const tagLabel = matchedIndex.tag || '未命名';
+        console.log('[dfCheckMaintainIndex] 差异详情:', {
+          indexFile: matchedIndexPath,
+          added: diff.added.length,
+          removed: diff.removed.length,
+          changed: diff.changed.length,
+          addedPaths: diff.added.map(f => f.path).slice(0, 5),
+          removedPaths: diff.removed.map(f => f.path).slice(0, 5)
+        });
+        const msg = `检测到索引「${tagLabel}」与当前盘存在差异：\n` +
+          `新增 ${diff.added.length} 个文件\n` +
+          `缺失 ${diff.removed.length} 个文件\n` +
+          `变化 ${diff.changed.length} 个文件\n\n` +
+          `是否更新该索引文件？`;
+
+        const confirmed = await window.electronAPI.showMessageBox({
+          title: '索引更新提示',
+          message: msg,
+          detail: `索引文件: ${matchedIndexPath}`,
+          buttons: ['更新索引', '取消']
         });
 
-        if (compareResult.success && !compareResult.diff.isConsistent) {
-          const diff = compareResult.diff;
-          const tagLabel = indexData.tag || '未命名';
-          const msg = `检测到索引「${tagLabel}」与当前盘存在差异：\n` +
-            `新增 ${diff.added.length} 个文件\n` +
-            `缺失 ${diff.removed.length} 个文件\n` +
-            `变化 ${diff.changed.length} 个文件\n\n` +
-            `是否更新该索引文件？`;
-
-          const confirmed = await window.electronAPI.showMessageBox({
-            title: '索引一致性检查',
-            message: msg,
-            detail: `索引文件: ${idxPath}`,
-            buttons: ['更新索引', '创建新索引', '忽略']
+        if (confirmed === 0) {
+          const updateResult = await window.electronAPI.updateIndex({
+            filePath: matchedIndexPath,
+            scanDirs: state.dfScanDirs,
+            ignoreDirs: state.dfIgnoreDirs
           });
-
-          if (confirmed === 0) {
-            // 更新索引
-            const updateResult = await window.electronAPI.updateIndex({
-              filePath: idxPath,
-              scanDirs: state.dfScanDirs,
-              ignoreDirs: state.dfIgnoreDirs
-            });
-            if (updateResult.success) {
-              showToast(`索引「${tagLabel}」已更新`, 'success');
-            } else {
-              showToast('更新索引失败: ' + updateResult.error, 'error', 5000);
-            }
-          } else if (confirmed === 1) {
-            // 创建新索引
-            const newSaveResult = await window.electronAPI.saveIndex({
+          if (updateResult.success) {
+            showToast(`索引「${tagLabel}」已更新`, 'success');
+            renderLoadedIndices();
+            // 更新后立即重新比较验证，如果仍有差异则记录日志
+            const recheck = await window.electronAPI.compareWithIndex({
               scanDirs: state.dfScanDirs,
               ignoreDirs: state.dfIgnoreDirs,
-              tag: indexData.tag || '',
-              diskId: currentDiskId
+              indexFilePath: matchedIndexPath
             });
-            if (newSaveResult.success) {
-              showToast('新索引已创建', 'success');
-              if (!state.dfLoadedIndices.includes(newSaveResult.filePath)) {
-                state.dfLoadedIndices.push(newSaveResult.filePath);
-                renderLoadedIndices();
-                saveDfConfig();
-              }
-            } else {
-              showToast('创建新索引失败: ' + newSaveResult.error, 'error', 5000);
+            if (recheck.success && !recheck.diff.isConsistent) {
+              console.error('[dfCheckMaintainIndex] 更新后仍有差异:', {
+                added: recheck.diff.added.map(f => f.path).slice(0, 5),
+                removed: recheck.diff.removed.map(f => f.path).slice(0, 5),
+                changed: recheck.diff.changed.map(f => ({ current: f.current.path, indexed: f.indexed.path })).slice(0, 5)
+              });
             }
+          } else {
+            showToast('更新索引失败: ' + updateResult.error, 'error', 5000);
           }
-          // confirmed === 2 → 忽略，不处理
-          break; // 只处理第一个匹配的索引
+        }
+      }
+    } else {
+      // ── 没有匹配的索引 → 询问是否创建 ──
+      const confirmed = await window.electronAPI.showMessageBox({
+        title: '创建索引提示',
+        message: '当前盘尚未创建索引文件。\n是否为当前盘创建索引？\n\n创建后可与其他盘的索引进行跨盘去重。',
+        buttons: ['创建索引', '取消']
+      });
+
+      if (confirmed === 0) {
+        // 使用上次的标签（如果有）
+        const tag = state.dfLastTag || '';
+        const saveResult = await window.electronAPI.saveIndex({
+          scanDirs: state.dfScanDirs,
+          ignoreDirs: state.dfIgnoreDirs,
+          tag,
+          diskId: currentDiskId
+        });
+
+        if (saveResult.success) {
+          state.dfLastTag = tag;
+          // 新创建的索引自动加载到当前使用索引列表
+          if (!state.dfLoadedIndices.includes(saveResult.filePath)) {
+            state.dfLoadedIndices.push(saveResult.filePath);
+            renderLoadedIndices();
+            saveDfConfig();
+          }
+          showToast(`索引已创建：${saveResult.fileCount} 个文件`, 'success', 4000);
+        } else {
+          showToast('创建索引失败: ' + saveResult.error, 'error', 5000);
         }
       }
     }
@@ -2728,6 +2796,7 @@ dom.feRenameRadios.forEach((r) => {
       state.dfKeepStrategy = df.keepStrategy || 'pathFirst';
       state.dfLoadedIndices = df.lastIndexFiles || [];
       state.dfMergeWithIndex = df.mergeWithIndex !== false;
+      state.dfMaintainIndex = df.maintainIndex === true;
       state.dfLastTag = df.lastTag || '';
     }
     renderDfScanDirs();
@@ -2738,6 +2807,9 @@ dom.feRenameRadios.forEach((r) => {
     }
     if (dom.dfMergeIndex) {
       dom.dfMergeIndex.checked = state.dfMergeWithIndex;
+    }
+    if (dom.dfMaintainIndex) {
+      dom.dfMaintainIndex.checked = state.dfMaintainIndex;
     }
     updateDfButtons();
 
@@ -2778,6 +2850,12 @@ dom.feRenameRadios.forEach((r) => {
     if (dom.dfMergeIndex) {
       dom.dfMergeIndex.addEventListener('change', () => {
         state.dfMergeWithIndex = dom.dfMergeIndex.checked;
+        saveDfConfig();
+      });
+    }
+    if (dom.dfMaintainIndex) {
+      dom.dfMaintainIndex.addEventListener('change', () => {
+        state.dfMaintainIndex = dom.dfMaintainIndex.checked;
         saveDfConfig();
       });
     }

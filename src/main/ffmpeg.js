@@ -221,6 +221,15 @@ async function mergeVideos({ files, outputPath, onProgress }) {
     });
     activeProcess = proc;
 
+    // 临时文件清理函数（确保任何路径下都会清理）
+    function cleanupTempFile() {
+      try {
+        fs.unlinkSync(fileListPath);
+      } catch (e) {
+        // 忽略清理失败
+      }
+    }
+
     let stderrBuffer = '';
     let currentFileIndex = 0;
 
@@ -286,12 +295,7 @@ async function mergeVideos({ files, outputPath, onProgress }) {
 
     proc.on('close', (code) => {
       activeProcess = null;
-      // 清理临时文件
-      try {
-        fs.unlinkSync(fileListPath);
-      } catch (e) {
-        // 忽略清理失败
-      }
+      cleanupTempFile();
 
       if (code === 0) {
         // 最终进度设为 100%
@@ -306,11 +310,7 @@ async function mergeVideos({ files, outputPath, onProgress }) {
 
     proc.on('error', (err) => {
       activeProcess = null;
-      try {
-        fs.unlinkSync(fileListPath);
-      } catch (e) {
-        // 忽略
-      }
+      cleanupTempFile();
       reject(new Error(`无法启动 FFmpeg: ${err.message}`));
     });
   });

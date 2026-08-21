@@ -550,14 +550,35 @@ function registerIpcHandlers() {
     });
 
     try {
+      // 检查扫描目录是否实际存在（防止硬盘拔掉后仍用缓存/索引数据返回假结果）
+      const existingDirs = dirs.filter((d) => fs.existsSync(d));
+      if (existingDirs.length === 0) {
+        return { success: false, error: '扫描目录不存在（移动硬盘可能已拔掉或路径无效）' };
+      }
       // 加载外部索引文件并提取文件列表
       let externalFiles = [];
       if (mergeWithIndex && indexFiles && indexFiles.length > 0) {
+        // 获取当前盘的 diskId，用于跳过本盘的索引（本盘文件已在扫描中，不需要作为外部文件合并）
+        let currentDiskId = null;
+        try {
+          const diskInfo = await getDiskIdentifier(dirs[0]);
+          if (diskInfo) {
+            currentDiskId = diskInfo.diskId;
+          }
+        } catch (e) {
+          // 获取 diskId 失败时不影响扫描，只是无法过滤本盘索引
+        }
+
         const loadedIndices = [];
         for (const idxPath of indexFiles) {
           const result = loadIndexFile(idxPath);
           if (result.success) {
-            loadedIndices.push(result.data);
+            const indexData = result.data;
+            // 跳过与当前盘 diskId 相同的索引——这是本盘的索引，文件已在扫描中
+            if (currentDiskId && indexData.diskId === currentDiskId) {
+              continue;
+            }
+            loadedIndices.push(indexData);
           }
         }
         externalFiles = extractExternalFiles(loadedIndices);
@@ -567,6 +588,18 @@ function registerIpcHandlers() {
       return { success: true, ...result };
     } catch (err) {
       return { success: false, error: err.message };
+    }
+  });
+
+  // ── 文件系统：检查路径是否存在 ──
+  ipcMain.handle('fs:exists', async (event, targetPath) => {
+    if (!targetPath) return false;
+    const check = validatePath(targetPath);
+    if (!check.valid) return false;
+    try {
+      return fs.existsSync(targetPath);
+    } catch (e) {
+      return false;
     }
   });
 
@@ -798,17 +831,20 @@ function registerIpcHandlers() {
     const { fileGroups } = payload;
     const win = BrowserWindow.fromWebContents(event.sender);
 
-    // 校验所有路径
-    const allPaths = (fileGroups || []).flat();
-    for (const fp of allPaths) {
-      const check = validatePath(fp);
+    // 校验所有路径（支持 {path, size} 对象和纯路径字符串两种格式）
+    const allItems = (fileGroups || []).flat().map((item) => {
+      if (typeof item === 'string') return { path: item, size: null };
+      return { path: item.path, size: item.size || null };
+    });
+    for (const item of allItems) {
+      const check = validatePath(item.path);
       if (!check.valid) {
-        return { deleted: 0, errors: [{ path: fp, error: check.error }], total: allPaths.length };
+        return { deleted: 0, errors: [{ path: item.path, error: check.error }], total: allItems.length };
       }
     }
 
     try {
-      const result = deleteBatch(fileGroups, (info) => {
+      const result = deleteBatch(allItems.map((item) => ({ path: item.path, size: item.size })), (info) => {
         if (win && !win.isDestroyed()) {
           win.webContents.send('duplicate:progress', info);
         }
