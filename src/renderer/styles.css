@@ -1228,6 +1228,27 @@ kbd {
   margin-left: 4px;
 }
 
+.fc-preview-reason {
+  color: var(--color-primary);
+  font-size: 10px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  background: rgba(64, 158, 255, 0.1);
+  padding: 1px 6px;
+  border-radius: 3px;
+}
+
+.fc-preview-reason-del {
+  color: var(--color-danger);
+  background: rgba(245, 108, 108, 0.1);
+}
+
+.fc-preview-del {
+  color: var(--color-danger) !important;
+  text-decoration: line-through;
+  text-decoration-color: rgba(245, 108, 108, 0.4);
+}
+
 /* 输入框窄宽度 */
 .fc-input-narrow2 {
   width: 80px !important;

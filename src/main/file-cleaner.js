@@ -15,6 +15,30 @@ const fs = require('fs');
 const path = require('path');
 
 /* ═══════════════════════════════════════
+   媒体文件扩展名（文件提取时只处理这些类型）
+   ═══════════════════════════════════════ */
+const MEDIA_EXTENSIONS = new Set([
+  // 视频
+  '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.ts', '.m4v',
+  '.mpg', '.mpeg', '.rmvb', '.rm', '.webm', '.vob', '.3gp', '.m2ts',
+  '.mts', '.f4v', '.ogv',
+  // 音频
+  '.mp3', '.flac', '.wav', '.aac', '.ogg', '.m4a', '.wma', '.ape',
+  '.opus', '.mka',
+]);
+
+/**
+ * 判断文件是否为媒体文件（视频/音频）
+ * 文件提取只处理媒体文件，忽略 .txt/.jpg/.url/.srt 等附属文件
+ * @param {string} fileName - 文件名
+ * @returns {boolean}
+ */
+function isMediaFile(fileName) {
+  const ext = path.extname(fileName).toLowerCase();
+  return MEDIA_EXTENSIONS.has(ext);
+}
+
+/* ═══════════════════════════════════════
    内置正则规则表（从 RenameFile.py 迁移）
    ═══════════════════════════════════════ */
 
@@ -263,7 +287,7 @@ function collectSubfolders(rootDir) {
     return results;
   }
 
-  // 递归收集某个子文件夹内所有层级的文件
+  // 递归收集某个子文件夹内所有层级的文件（仅媒体文件）
   function collectFilesDeep(dir) {
     const files = [];
     let subEntries;
@@ -275,6 +299,8 @@ function collectSubfolders(rootDir) {
     for (const entry of subEntries) {
       const fullPath = path.join(dir, entry.name);
       if (entry.isFile()) {
+        // 只收集媒体文件，忽略 .txt/.jpg/.url/.srt 等附属文件
+        if (!isMediaFile(entry.name)) continue;
         try {
           const stat = fs.statSync(fullPath);
           files.push({ name: entry.name, path: fullPath, size: stat.size });
@@ -389,13 +415,21 @@ function previewExtract(rootDir, strategy, params, options) {
 
     if (strategy === 'topN') {
       const n = params.topN || 1;
-      const sorted = [...files].sort((a, b) => b.size - a.size);
+      // 稳定排序：先按文件名排序作为二级键，再按大小降序，保证同大小文件结果确定
+      const sorted = [...files].sort((a, b) => {
+        if (b.size !== a.size) return b.size - a.size;
+        return a.name.localeCompare(b.name);
+      });
       toExtract = sorted.slice(0, n);
       remaining = sorted.slice(n);
     } else if (strategy === 'sizeThreshold') {
       const threshold = (params.sizeThresholdMB || 100) * 1024 * 1024;
       toExtract = files.filter((f) => f.size >= threshold);
       remaining = files.filter((f) => f.size < threshold);
+      // 如果该子文件夹没有任何文件满足阈值：
+      // - 未开启 deleteRemaining：跳过此文件夹（无需提取也无需删除）
+      // - 开启了 deleteRemaining：仍然需要处理 remaining（用户明确要求删除非提取文件）
+      if (toExtract.length === 0 && !options?.deleteRemaining) continue;
     }
 
     for (const file of toExtract) {
@@ -445,23 +479,24 @@ function previewExtract(rootDir, strategy, params, options) {
  * @param {function} [onProgress] - 进度回调
  * @returns {object} { moved, deletedFiles, deletedFolders, errors }
  */
-function executeExtract(rootDir, strategy, params, deleteEmptyFolders, options, onProgress) {
+function executeExtract(rootDir, strategy, params, deleteEmptyFolders, options, onProgress, extractList) {
   if (!fs.existsSync(rootDir)) {
     return { success: false, error: '目录不存在' };
   }
 
-  const renameStrategy = options?.renameStrategy || 'parenthesis';
-  const deleteRemaining = options?.deleteRemaining || false;
+  // 使用渲染进程传来的预览快照（extractList），不再重新扫描目录
+  // 这样保证执行结果与用户看到的预览完全一致
+  if (!extractList || !Array.isArray(extractList) || extractList.length === 0) {
+    return { success: false, error: '没有可提取的文件列表（请先预览）' };
+  }
 
-  const extractList = previewExtract(rootDir, strategy, params, { renameStrategy, deleteRemaining });
+  const renameStrategy = options?.renameStrategy || 'parenthesis';
+
   const total = extractList.length;
   let moved = 0;
   let deletedFiles = 0;
   const errors = [];
   let processed = 0;
-
-  // 用 usedTargetNames 集合保证执行结果与预览一致
-  const usedTargetNames = new Set();
 
   // 执行移动/删除
   for (const item of extractList) {
@@ -475,20 +510,20 @@ function executeExtract(rootDir, strategy, params, deleteEmptyFolders, options, 
           onProgress({ fileName: item.fileName, folder: item.folder, action: 'delete', processed, total });
         }
       } else {
-        // 移动提取文件：用预览阶段已计算的 targetName，确保一致
-        const targetPath = path.join(rootDir, item.targetName);
-        usedTargetNames.add(item.targetName);
+        // 移动提取文件：动态计算唯一目标路径，避免覆盖已有文件
+        const targetPath = getUniquePath(rootDir, item.targetName, renameStrategy);
+        const actualTargetName = path.basename(targetPath);
         fs.renameSync(item.filePath, targetPath);
         moved++;
         if (onProgress) {
-          onProgress({ fileName: item.fileName, folder: item.folder, action: 'move', processed, total });
+          onProgress({ fileName: item.fileName, folder: item.folder, action: 'move', targetName: actualTargetName, processed, total });
         }
       }
     } catch (err) {
       // 跨盘移动
       if (err.code === 'EXDEV' && !item.willDelete) {
         try {
-          const targetPath = path.join(rootDir, item.targetName);
+          const targetPath = getUniquePath(rootDir, item.targetName, renameStrategy);
           moveCrossDisk(item.filePath, targetPath);
           moved++;
           if (onProgress) {
@@ -512,6 +547,24 @@ function executeExtract(rootDir, strategy, params, deleteEmptyFolders, options, 
   // 删除空文件夹
   let deletedFolders = 0;
   if (deleteEmptyFolders) {
+    // 先删除被提取文件夹中残留的非媒体附属文件（.jpg/.txt/.torrent 等）
+    // 媒体文件已被提取走，剩下的附属文件没有保留价值
+    const foldersToClean = new Set();
+    for (const item of extractList) {
+      if (item.folderPath) foldersToClean.add(item.folderPath);
+    }
+    let deletedAccessoryFiles = 0;
+    for (const folderPath of foldersToClean) {
+      deletedAccessoryFiles += deleteNonMediaFiles(folderPath);
+    }
+    if (deletedAccessoryFiles > 0) {
+      deletedFiles += deletedAccessoryFiles;
+      if (onProgress) {
+        onProgress({ action: 'deleteAccessory', count: deletedAccessoryFiles, processed: total, total });
+      }
+    }
+
+    // 再递归删除空文件夹
     const deleted = deleteEmptyDirs(rootDir);
     deletedFolders = deleted.length;
     if (onProgress && deleted.length > 0) {
@@ -520,6 +573,39 @@ function executeExtract(rootDir, strategy, params, deleteEmptyFolders, options, 
   }
 
   return { success: errors.length === 0, moved, deletedFiles, deletedFolders, errors, total };
+}
+
+/**
+ * 递归删除目录中的非媒体附属文件（.jpg/.txt/.torrent/.gif 等）
+ * 媒体文件被提取后，这些附属文件没有保留价值
+ * @param {string} dir - 要清理的目录
+ * @returns {number} 删除的文件数
+ */
+function deleteNonMediaFiles(dir) {
+  let count = 0;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (e) {
+    return 0;
+  }
+
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isFile()) {
+      if (!isMediaFile(entry.name)) {
+        try {
+          fs.unlinkSync(fullPath);
+          count++;
+        } catch (e) {
+          // 忽略删除失败
+        }
+      }
+    } else if (entry.isDirectory()) {
+      count += deleteNonMediaFiles(fullPath);
+    }
+  }
+  return count;
 }
 
 /**
@@ -609,5 +695,7 @@ module.exports = {
   previewClean,
   executeClean,
   previewExtract,
-  executeExtract
+  executeExtract,
+  isMediaFile,
+  MEDIA_EXTENSIONS
 };

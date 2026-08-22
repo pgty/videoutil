@@ -49,6 +49,47 @@ function isExcludedFile(fileName) {
 }
 
 /**
+ * 递归检测目录中是否存在文件名与目录名有"包含关系"的文件
+ * 用于判断文件夹是否已开始下载目标文件。
+ * 匹配规则（大小写不敏感，双向包含）：
+ *   - 文件名（去掉扩展名后）包含目录名 → 匹配
+ *   - 或目录名包含文件名（去掉扩展名后） → 匹配
+ *
+ * @param {string} dirPath - 目录路径
+ * @param {string} dirName - 目录名（用于匹配）
+ * @param {number} [maxDepth] - 最大递归深度（防循环），默认无限制
+ * @returns {boolean} 是否存在匹配文件
+ */
+function hasMatchingFile(dirPath, dirName, maxDepth) {
+  if (maxDepth !== undefined && maxDepth < 0) return false;
+
+  const dirNameLower = dirName.toLowerCase();
+
+  let entries;
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch (err) {
+    console.warn(`扫描目录失败 ${dirPath}:`, err.message);
+    return false;
+  }
+
+  for (const entry of entries) {
+    if (entry.isFile()) {
+      const fileBaseName = path.basename(entry.name, path.extname(entry.name)).toLowerCase();
+      if (fileBaseName.includes(dirNameLower) || dirNameLower.includes(fileBaseName)) {
+        return true;
+      }
+    } else if (entry.isDirectory()) {
+      if (hasMatchingFile(path.join(dirPath, entry.name), dirName, maxDepth !== undefined ? maxDepth - 1 : undefined)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
  * 递归检测目录中是否存在 .bt.xltd 后缀的文件
  * @param {string} dirPath - 目录路径
  * @param {number} [maxDepth] - 最大递归深度（防循环），默认无限制
@@ -134,6 +175,13 @@ function scanSourceDirectory(sourceDir) {
           type: 'folder',
           path: fullPath,
           reason: '文件夹内含未完成下载'
+        });
+      } else if (!hasMatchingFile(fullPath, entry.name)) {
+        skipped.push({
+          name: entry.name,
+          type: 'folder',
+          path: fullPath,
+          reason: '未开始下载（文件夹内无匹配文件）'
         });
       } else {
         movable.push({

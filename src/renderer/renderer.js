@@ -1432,12 +1432,14 @@ dom.fePreview.textContent = '扫描中...';
     } else {
       dom.fePreviewList.innerHTML = preview
         .map((f) => {
+          const reasonTag = f.reason ? `<span class="fc-preview-reason ${f.willDelete ? 'fc-preview-reason-del' : ''}">${escapeHtml(f.reason)}</span>` : '';
           if (f.willDelete) {
             return `
           <div class="fc-preview-item">
             <span class="fc-preview-folder" title="${escapeHtml(f.folder)}">📁 ${escapeHtml(f.folder)}</span>
             <span class="fc-preview-arrow">🗑️</span>
-            <span class="fc-preview-new" title="${escapeHtml(f.fileName)}">${escapeHtml(f.fileName)}</span>
+            <span class="fc-preview-new fc-preview-del" title="${escapeHtml(f.fileName)}">${escapeHtml(f.fileName)}</span>
+            ${reasonTag}
             <span class="fc-preview-size">${formatSize(f.size)}</span>
           </div>`;
           }
@@ -1447,6 +1449,7 @@ dom.fePreview.textContent = '扫描中...';
             <span class="fc-preview-folder" title="${escapeHtml(f.folder)}">📁 ${escapeHtml(f.folder)}</span>
             <span class="fc-preview-arrow">→</span>
             <span class="fc-preview-new" title="${escapeHtml(f.fileName)}">${escapeHtml(f.fileName)}</span>${conflictTag}
+            ${reasonTag}
             <span class="fc-preview-size">${formatSize(f.size)}</span>
           </div>`;
         })
@@ -1503,6 +1506,14 @@ dom.fePreview.textContent = '扫描中...';
         return;
       }
 
+      if (action === 'deleteAccessory') {
+        const count = data.count || 0;
+        if (count > 0) {
+          appendExtractLog(`🗑️ 清理 ${count} 个附属文件（图片/种子/文本等）`, 'tm-log-skip');
+        }
+        return;
+      }
+
       if (typeof processed === 'number' && typeof total === 'number' && total > 0) {
         const percent = Math.round((processed / total) * 100);
         dom.feProgressBar.style.width = percent + '%';
@@ -1518,7 +1529,7 @@ dom.fePreview.textContent = '扫描中...';
     });
 
     try {
-      const result = await window.electronAPI.extractExecute({ dir, strategy, params, deleteEmptyFolders: deleteEmpty, renameStrategy, deleteRemaining });
+      const result = await window.electronAPI.extractExecute({ dir, strategy, params, deleteEmptyFolders: deleteEmpty, renameStrategy, deleteRemaining, previewList: state.extractPreviewResult });
       if (state.removeExtractProgressListener) {
         state.removeExtractProgressListener();
         state.removeExtractProgressListener = null;

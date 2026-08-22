@@ -500,7 +500,7 @@ function registerIpcHandlers() {
 
   // ── 文件提取：执行 ──
   ipcMain.handle('extract:execute', async (event, payload) => {
-    const { dir, strategy, params, deleteEmptyFolders, renameStrategy, deleteRemaining } = payload;
+    const { dir, strategy, params, deleteEmptyFolders, renameStrategy, deleteRemaining, previewList } = payload;
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!dir) return { success: false, error: '目录为空' };
     const dirCheck = validatePath(dir);
@@ -523,7 +523,7 @@ function registerIpcHandlers() {
         if (win && !win.isDestroyed()) {
           win.webContents.send('extract:progress', info);
         }
-      });
+      }, previewList);
       return result;
     } catch (err) {
       return { success: false, error: err.message };

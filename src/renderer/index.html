@@ -233,11 +233,15 @@
           </div>
           <div class="tm-rule-item">
             <span class="tm-rule-icon">✅</span>
-            <span><strong>全部完成的文件夹</strong>（内部无 .bt.xltd 文件）→ 整个移动到目标目录</span>
+            <span><strong>全部完成的文件夹</strong>（内部无 .bt.xltd 文件，且有文件名包含文件夹名的文件）→ 整个移动到目标目录</span>
           </div>
           <div class="tm-rule-item">
             <span class="tm-rule-icon">⏳</span>
             <span><strong>含未完成的文件夹</strong>（内部有 .bt.xltd 文件）→ 保留在源目录</span>
+          </div>
+          <div class="tm-rule-item">
+            <span class="tm-rule-icon">⏳</span>
+            <span><strong>未开始下载的文件夹</strong>（内部无文件名与文件夹名有包含关系的文件）→ 保留在源目录</span>
           </div>
         </div>
       </div>

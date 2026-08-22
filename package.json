@@ -1,6 +1,6 @@
 {
   "name": "media-toolbox",
-  "version": "2.0.33",
+  "version": "2.0.41",
   "description": "媒体工具箱 - 视频合并、批量建目录等多功能桌面应用",
   "main": "src/main/main.js",
   "scripts": {
